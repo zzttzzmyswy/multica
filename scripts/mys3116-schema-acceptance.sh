@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Acceptance checks for the v0.13.0 sync, run against a REAL migrated database.
+# Acceptance checks for the fork sync, run against a REAL migrated database.
 #
 # The operating card used to assert this release's schema by listing names in
 # `pg_class`. That is wrong in a way that reports success: two of the changes are
@@ -20,6 +20,7 @@
 #   ADMIN_DSN=<dsn of a MIGRATED database> bash scripts/mys3116-schema-acceptance.sh
 set -uo pipefail
 
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DB_DSN="${ADMIN_DSN:?set ADMIN_DSN to a migrated database DSN}"
 OUT_DIR="${OUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/schema-acceptance.XXXXXX")}"
 mkdir -p "$OUT_DIR"
@@ -120,7 +121,8 @@ expect_eq "the covering index includes size_bytes" \
             AND pg_get_indexdef(i.indexrelid) LIKE '%INCLUDE (size_bytes)%'")"
 
 step "Ledger reached this build's head"
-expect_eq "schema_migrations max is 759" "759" \
+expected_head="${HEAD_VERSION:-$(basename "$(ls "$ROOT_DIR"/server/migrations/*.up.sql | LC_ALL=C sort | tail -1)" | cut -d_ -f1)}"
+expect_eq "schema_migrations max is $expected_head" "$expected_head" \
   "$(q "SELECT max(split_part(version, '_', 1)::int) FROM schema_migrations")"
 # Named by their FORK versions, which are the upstream numbers +4: the two the
 # operating card's old pg_class filter could not see are fork 751 (the column)
@@ -132,6 +134,26 @@ expect_eq "the sampling of versions this release adds is all recorded" "0" \
              '756_doc_comment_agent_runs',
              '759_task_usage_hourly_rollup_hour_key']) v
           WHERE NOT EXISTS (SELECT 1 FROM schema_migrations m WHERE m.version = v)")"
+
+if [ "$expected_head" -ge 782 ]; then
+  for table in verification_code_lockout data_encryption_key workspace_object_purge account_deletion; do
+    expect_eq "table $table exists" "$table" "$(q "SELECT to_regclass('$table')::text")"
+  done
+  for spec in agent.custom_env_sealed:bytea agent.custom_args_sealed:bytea agent.mcp_config_sealed:bytea \
+              workspace_mcp_server.config_sealed:bytea verification_code.code_hash:text verification_code.purpose:text \
+              agent_task_queue.first_dispatched_at:timestamptz workspace.deletion_pending_at:timestamptz; do
+    column=${spec%:*}
+    expect_eq "$column column type" "${spec##*:}" "$(q "SELECT udt_name FROM information_schema.columns
+      WHERE table_schema=current_schema() AND table_name='${column%.*}' AND column_name='${column#*.}'")"
+  done
+  for index in uq_verification_code_lockout_email uq_account_deletion_user idx_account_deletion_due \
+               idx_agent_task_queue_cancelled_by idx_task_token_user idx_daemon_token_owner \
+               idx_cloud_agent_connection_owner idx_issue_unread_user idx_pinned_item_user \
+               idx_notification_preference_user idx_member_search_access_user idx_plugin_storage_user_scope \
+               idx_chat_pinned_agent_user; do
+    check_index "$index"
+  done
+fi
 
 step "Usage rollup: the REAL keys, not an approximation"
 
@@ -218,7 +240,7 @@ This script fails when any of the following is true:
       no longer be an index-only scan)
 
   LEDGER
-    - max(version) is not 759
+    - max(version) differs from the expected head
     - any of the sampled versions is absent from schema_migrations
 
   ROLLUP (735-742, 755)

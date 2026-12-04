@@ -378,7 +378,7 @@ export PATH="$SMOKE_DIR:$PATH"
 # the same set for the same reason).
 unset MULTICA_AGENT_ID MULTICA_TASK_ID MULTICA_DAEMON_PORT \
       MULTICA_TASK_SLOT MULTICA_TASK_CONFIG_ROOT MULTICA_TASK_WORKSPACES_ROOT \
-      MULTICA_WORKSPACES_ROOT MULTICA_DAEMON_PORT
+      MULTICA_WORKSPACES_ROOT MULTICA_TASK_ENV_FILE
 ok "CLI built"
 
 # ------------------------------------------------------------------ login ----
