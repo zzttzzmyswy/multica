@@ -31,12 +31,12 @@ const (
 	// renumbers: upstream's own 657 onward collides with the upload feature.
 	firstShiftedUpstreamNumber = 657
 	// latestUpstreamNumber is the highest upstream number in the block this
-	// build ships; upstream 697-755 became fork 701-759.
-	latestUpstreamNumber = 755
+	// build ships; every block since 657 has the same shift.
+	latestUpstreamNumber = 778
 	// latestUpstreamShift is the offset applied to that block.
 	latestUpstreamShift = 4
 	// latestForkHead is the highest version this build ships.
-	latestForkHead = 759
+	latestForkHead = 782
 )
 
 // migrationStems returns every shipped migration stem keyed by numeric prefix,
@@ -98,7 +98,7 @@ func TestEveryRenumberedUpstreamMigrationHasALineageEntry(t *testing.T) {
 	}
 
 	// The range stops at the last number the upstream line also fills. Above it
-	// (756-759 here) this build ships files upstream never published, so a
+	// (779-782 here) this build ships files upstream never published, so a
 	// foreign ledger cannot hold that number at all and no explanation exists to
 	// give.
 	for number := firstShiftedUpstreamNumber; number <= latestUpstreamNumber; number++ {
@@ -194,6 +194,29 @@ func TestLatestUpstreamBlockSuffixesMatchTheFrozenList(t *testing.T) {
 		757: "agent_task_queue_doc_idx",
 		758: "issue_stage_blockers_skip_top_level",
 		759: "task_usage_hourly_rollup_hour_key",
+		760: "task_transcript_purge",
+		761: "verification_code_hash_and_lockout",
+		762: "verification_code_lockout_email_idx",
+		763: "agent_secret_sealed_columns",
+		764: "data_encryption_key",
+		765: "agent_tool_details_visibility",
+		766: "issue_blocker_stage_covers_manual",
+		767: "workspace_object_purge",
+		768: "account_deletion",
+		769: "account_deletion_user_idx",
+		770: "account_deletion_due_idx",
+		771: "agent_task_queue_cancelled_by_idx",
+		772: "workspace_deletion_pending",
+		773: "agent_task_first_dispatched_at",
+		774: "task_token_user_idx",
+		775: "daemon_token_owner_idx",
+		776: "cloud_agent_connection_owner_idx",
+		777: "issue_unread_user_idx",
+		778: "pinned_item_user_idx",
+		779: "notification_preference_user_idx",
+		780: "member_search_access_user_idx",
+		781: "plugin_storage_user_scope_idx",
+		782: "chat_pinned_agent_user_idx",
 	}
 	numbers := make([]int, 0, len(want))
 	for number := range want {
@@ -254,7 +277,7 @@ func TestRenumberedMigrationsHaveMatchingDirections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for number := latestUpstreamNumber + latestUpstreamShift + 1; number <= latestForkHead; number++ {
+	for number := firstShiftedUpstreamNumber + latestUpstreamShift; number <= latestForkHead; number++ {
 		paths, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("%03d_*.sql", number)))
 		if err != nil {
 			t.Fatal(err)

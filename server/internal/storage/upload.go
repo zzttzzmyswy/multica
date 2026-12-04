@@ -25,11 +25,12 @@ var ErrSourceChanged = errors.New("object changed during copy")
 // only if it is told plainly that the direct path is unavailable here.
 var ErrUnsupported = errors.New("storage backend does not support this operation")
 
-// S3 object metadata limits the presigned PUT path needs to enforce. The
-// handler has its own HTTP-facing constants; these bound what a storage
-// backend will accept in a HEAD result.
+// ObjectInfo holds metadata returned by a prefix listing or a single-object HEAD.
+// Listings populate Key and LastModified. HEAD supplies the copy precondition.
 type ObjectInfo struct {
-	Size int64
+	Key          string
+	LastModified time.Time
+	Size         int64
 	// ETag is the object's entity tag as the store reported it. It is used as
 	// the copy precondition — NOT as a content hash: S3 defines it as the MD5
 	// of the object only for single-part uploads, so treating it as one would

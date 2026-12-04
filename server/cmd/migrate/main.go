@@ -142,6 +142,19 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"762_verification_code_lockout_email_idx":                   "uq_verification_code_lockout_email",
+	"769_account_deletion_user_idx":                             "uq_account_deletion_user",
+	"770_account_deletion_due_idx":                              "idx_account_deletion_due",
+	"771_agent_task_queue_cancelled_by_idx":                     "idx_agent_task_queue_cancelled_by",
+	"774_task_token_user_idx":                                   "idx_task_token_user",
+	"775_daemon_token_owner_idx":                                "idx_daemon_token_owner",
+	"776_cloud_agent_connection_owner_idx":                      "idx_cloud_agent_connection_owner",
+	"777_issue_unread_user_idx":                                 "idx_issue_unread_user",
+	"778_pinned_item_user_idx":                                  "idx_pinned_item_user",
+	"779_notification_preference_user_idx":                      "idx_notification_preference_user",
+	"780_member_search_access_user_idx":                         "idx_member_search_access_user",
+	"781_plugin_storage_user_scope_idx":                         "idx_plugin_storage_user_scope",
+	"782_chat_pinned_agent_user_idx":                            "idx_chat_pinned_agent_user",
 	"660_attachment_upload_session_workspace":                   "idx_attachment_upload_session_workspace",
 	"659_attachment_upload_session_due":                         "idx_attachment_upload_session_due",
 	"658_attachment_upload_session_staging_key":                 "uq_attachment_upload_session_staging_key",
@@ -522,11 +535,34 @@ type rowQuerier interface {
 // upstreamLineageVersions names, for each number this distribution reuses, the
 // filename the upstream line records there. The fork released its upload feature
 // as 657-660 and has shifted every later upstream block up by four, so this
-// covers 657-755: 657-700 from the first sync and 701-759 from the second. It is
+// covers upstream 657-778. It is
 // used only to explain the refusal: detection itself is the allowlist in
 // ledgerLineage.check, so a foreign ledger is caught even when its version is not
 // listed here.
 var upstreamLineageVersions = map[string]string{
+	"756_task_transcript_purge":                 "756_doc_comment_agent_runs",
+	"757_verification_code_hash_and_lockout":    "757_agent_task_queue_doc_idx",
+	"758_verification_code_lockout_email_idx":   "758_issue_stage_blockers_skip_top_level",
+	"759_agent_secret_sealed_columns":           "759_task_usage_hourly_rollup_hour_key",
+	"760_data_encryption_key":                   "760_task_transcript_purge",
+	"761_agent_tool_details_visibility":         "761_verification_code_hash_and_lockout",
+	"762_issue_blocker_stage_covers_manual":     "762_verification_code_lockout_email_idx",
+	"763_workspace_object_purge":                "763_agent_secret_sealed_columns",
+	"764_account_deletion":                      "764_data_encryption_key",
+	"765_account_deletion_user_idx":             "765_agent_tool_details_visibility",
+	"766_account_deletion_due_idx":              "766_issue_blocker_stage_covers_manual",
+	"767_agent_task_queue_cancelled_by_idx":     "767_workspace_object_purge",
+	"768_workspace_deletion_pending":            "768_account_deletion",
+	"769_agent_task_first_dispatched_at":        "769_account_deletion_user_idx",
+	"770_task_token_user_idx":                   "770_account_deletion_due_idx",
+	"771_daemon_token_owner_idx":                "771_agent_task_queue_cancelled_by_idx",
+	"772_cloud_agent_connection_owner_idx":      "772_workspace_deletion_pending",
+	"773_issue_unread_user_idx":                 "773_agent_task_first_dispatched_at",
+	"774_pinned_item_user_idx":                  "774_task_token_user_idx",
+	"775_notification_preference_user_idx":      "775_daemon_token_owner_idx",
+	"776_member_search_access_user_idx":         "776_cloud_agent_connection_owner_idx",
+	"777_plugin_storage_user_scope_idx":         "777_issue_unread_user_idx",
+	"778_chat_pinned_agent_user_idx":            "778_pinned_item_user_idx",
 	"657_inbox_item_snoozed_until":              "657_attachment_upload_session",
 	"658_project_archive":                       "658_attachment_upload_session_staging_key",
 	"659_issue_view_preference_projects_page":   "659_attachment_upload_session_due",
@@ -818,7 +854,7 @@ func (l *ledgerLineage) check(ctx context.Context, q ledgerQuerier, table string
 	}
 	if len(foreign) > 0 {
 		sort.Strings(foreign)
-		return fmt.Errorf("refusing to migrate a database whose schema_migrations was written by the upstream migration line, not this distribution: %s; this build numbers those same files 661_inbox_item_snoozed_until..759_task_usage_hourly_rollup_hour_key (+4 through two syncs) and keeps its own upload feature at 657-660, so upgrading in place would apply different DDL under the same versions. Restore a backup taken from this distribution, or rebuild the database from scratch",
+		return fmt.Errorf("refusing to migrate a database whose schema_migrations was written by the upstream migration line, not this distribution: %s; this build numbers those same files 661_inbox_item_snoozed_until..782_chat_pinned_agent_user_idx (+4) and keeps its own upload feature at 657-660, so upgrading in place would apply different DDL under the same versions. Restore a backup taken from this distribution, or rebuild the database from scratch",
 			strings.Join(foreign, ", "))
 	}
 	sort.Strings(unknown)

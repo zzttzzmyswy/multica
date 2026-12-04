@@ -80,6 +80,29 @@ var renumberedUpstreamBodySHA256 = map[string]string{
 	"757_agent_task_queue_doc_idx":                  "9891f0c2fbf370015de3cbbe8245190c059ec2e6a6877b633221325a6fb1a36e",
 	"758_issue_stage_blockers_skip_top_level":       "5cf01aa882eba4e021fd38fbf2e69b4805bf1d2ccda7dfe1a7f3b261994f6057",
 	"759_task_usage_hourly_rollup_hour_key":         "62fd9d4e0dc6cf8bf133b631d65d2874349335d7027e35551aed08709ca2522f",
+	"760_task_transcript_purge":                     "d603888e3663d4be3c671a99563ce40d57f0a286ba1638afb0c2889b3050a374",
+	"761_verification_code_hash_and_lockout":        "3822e8892840def0f95c9e89524f317f7bf5db7bb328e427a322109013071b01",
+	"762_verification_code_lockout_email_idx":       "c8b0641f4f09d30c602c441af53b61bb102bf9971aa591eeb61a2bbca6334a68",
+	"763_agent_secret_sealed_columns":               "40508f57dfd206b1a3d8fa6ccc6c7f4d7ebef049148877618a82a742cb89ff49",
+	"764_data_encryption_key":                       "fbfb5b5ec6e87f4f0cf5a33cd3fde1068200d4f127f1a1f6133b0af358df65db",
+	"765_agent_tool_details_visibility":             "f04bd382111212e24a04a14006ac3a3ea245b48bfeefc20a61a2692b0a24d8d4",
+	"766_issue_blocker_stage_covers_manual":         "7656f3bc27ad1076b880d5e50d39fc1020f4203c36986b77010fc124c6a74aed",
+	"767_workspace_object_purge":                    "124d115d7e5c6a5d460c095d9924b873c092315e6c89711fe6322ef535aa47fc",
+	"768_account_deletion":                          "06917244e1e8f97408aad5ed94128d4f452581111ec85a16f4b81b39a315a1a6",
+	"769_account_deletion_user_idx":                 "7df33d44cb25c8c18ef82d33e81ddad6985ca67958515691ef3dd2c778cd8651",
+	"770_account_deletion_due_idx":                  "e00d3c5ffe72449cee9eedad72c79ba7f0b5873f870c88f4a4ae5788a6ac5eae",
+	"771_agent_task_queue_cancelled_by_idx":         "9676e901d6179972ea1d178f5771ac985d174a3c2a1decdc005eac9d4a4b2cf6",
+	"772_workspace_deletion_pending":                "68d4806128f3767760c253b0166f19bfbcac6c8e31870e70ac6eed010f5bb9fc",
+	"773_agent_task_first_dispatched_at":            "6c7c1bb7e157d26381fcda52ef40fca5d36efce3c898d4ab370afc0af0eb75b6",
+	"774_task_token_user_idx":                       "6f26f967bdd62132d32ade89b6a0dbf3c6892a285be214114ffee8b8d7d5e406",
+	"775_daemon_token_owner_idx":                    "60a4c5de9e1ba55b9f5b17a936d1c1f3eef8f013e46ed937cc6ceba53f9b4b7a",
+	"776_cloud_agent_connection_owner_idx":          "d82ae4f9296083d71b7bfa893bd5c55b1dcbd03bc7c158295b654a2c0c4cbdff",
+	"777_issue_unread_user_idx":                     "77c6a578f3791a54065c8cf96f75dc4a0b529402108288aa1c7590b9f9680808",
+	"778_pinned_item_user_idx":                      "36c3cf8d21e6dd7c6b21379689c7623a3fe81848dafa614db03586e5e877962b",
+	"779_notification_preference_user_idx":          "0b45913dea0edeb979a018bf9137f1a422bb438577f2d737f5f24f01cebe7b3e",
+	"780_member_search_access_user_idx":             "a4e612068816ab6471e0fbac8a83c2981efa81249fb307f60d9968626e291b3f",
+	"781_plugin_storage_user_scope_idx":             "459734346f857c4e17767bb99b49adeafe6dc055ff4a026ff1ed46f3c745a508",
+	"782_chat_pinned_agent_user_idx":                "e21d602f7d65c769409eb65277ab867ce441c1c56b0869cb5657df4cc61bafa0",
 }
 
 func TestRenumberedMigrationBodiesAreTheUpstreamBytes(t *testing.T) {
@@ -112,7 +135,7 @@ func TestRenumberedMigrationBodiesAreTheUpstreamBytes(t *testing.T) {
 	}
 	// And every shipped file in the block must be listed: an unlisted file is
 	// one whose bytes no review recorded.
-	for number := latestUpstreamNumber + latestUpstreamShift + 1; number <= latestForkHead; number++ {
+	for number := 701; number <= latestForkHead; number++ {
 		stem, ok := stems[number]
 		if !ok {
 			continue
