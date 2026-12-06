@@ -1,0 +1,145 @@
+//go:build unix
+
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAntigravityACPForwardsManagedMCPOnNewAndLoad(t *testing.T) {
+	for _, resumeID := range []string{"", "conversation-1"} {
+		name := "new"
+		if resumeID != "" {
+			name = "load"
+		}
+		t.Run(name, func(t *testing.T) {
+			cwd := t.TempDir()
+			bin := filepath.Join(cwd, "agy")
+			writeTestExecutable(t, bin, []byte(fakeAntigravityACP))
+			backend, err := New("antigravity", Config{ExecutablePath: bin, Logger: quietAntigravityLogger()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := backend.Execute(t.Context(), "Use test tools", ExecOptions{
+				Cwd: cwd, Timeout: 5 * time.Second, ResumeSessionID: resumeID,
+				CustomArgs: []string{"--effort=high"},
+				McpConfig: json.RawMessage(`{"mcpServers":{
+					"fixture-stdio":{"command":"fixture","args":["serve"],"env":{"FIXTURE":"yes"}},
+					"fixture-http":{"type":"http","url":"http://localhost:1234/mcp","headers":{"X-Fixture":"yes"}},
+					"fixture-sse":{"type":"sse","url":"http://localhost:1234/sse"},
+					"disabled":{"command":"fixture","enabled":false}
+				}}`),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range session.Messages {
+			}
+			result := <-session.Result
+			if result.Status != "completed" || result.SessionID != "conversation-1" || result.Output != "fixture response" {
+				t.Fatalf("unexpected result: %+v", result)
+			}
+			wire, err := os.ReadFile(filepath.Join(cwd, "setup.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got, want any
+			if err := json.Unmarshal(wire, &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(`[
+				{"type":"http","name":"fixture-http","url":"http://localhost:1234/mcp","headers":[{"name":"X-Fixture","value":"yes"}]},
+				{"name":"fixture-stdio","command":"fixture","args":["serve"],"env":[{"name":"FIXTURE","value":"yes"}]}
+			]`), &want); err != nil {
+				t.Fatal(err)
+			}
+			params := got.(map[string]any)["params"].(map[string]any)
+			if !reflect.DeepEqual(params["mcpServers"], want) || params["cwd"] != cwd {
+				t.Fatalf("setup = %s", wire)
+			}
+			if got.(map[string]any)["method"] != "session/"+name {
+				t.Fatalf("setup = %s, want session/%s", wire, name)
+			}
+			if resumeID != "" && params["sessionId"] != resumeID {
+				t.Fatalf("setup = %s, want sessionId %s", wire, resumeID)
+			}
+			if args, err := os.ReadFile(filepath.Join(cwd, "args")); err != nil || !strings.Contains(string(args), "--dangerously-skip-permissions") {
+				t.Fatalf("ACP args = %q, err = %v", args, err)
+			}
+			if effort, err := os.ReadFile(filepath.Join(cwd, "effort.json")); err != nil || !strings.Contains(string(effort), `"value":"high"`) {
+				t.Fatalf("ACP effort = %q, err = %v", effort, err)
+			}
+		})
+	}
+}
+
+func TestAntigravityACPCancelsPrompt(t *testing.T) {
+	cwd := t.TempDir()
+	bin := filepath.Join(cwd, "agy")
+	writeTestExecutable(t, bin, []byte(fakeAntigravityACP))
+	backend, err := New("antigravity", Config{
+		ExecutablePath: bin, Logger: quietAntigravityLogger(), Env: map[string]string{"FIXTURE_CANCEL": "1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	session, err := backend.Execute(ctx, "cancel this turn", ExecOptions{
+		Cwd: cwd, Timeout: 5 * time.Second, McpConfig: json.RawMessage(`{"mcpServers":{}}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for msg := range session.Messages {
+		if msg.Type == MessageText {
+			cancel()
+		}
+	}
+	result := <-session.Result
+	if result.Status != "aborted" || result.SessionID != "conversation-1" {
+		t.Fatalf("unexpected cancellation result: %+v", result)
+	}
+	frame, err := os.ReadFile(filepath.Join(cwd, "cancel.json"))
+	if err != nil || !strings.Contains(string(frame), `"sessionId":"conversation-1"`) {
+		t.Fatalf("cancel frame = %q, err = %v", frame, err)
+	}
+}
+
+const fakeAntigravityACP = `#!/bin/sh
+[ "$1 $2" = "acp --stdio" ] || exit 42
+printf '%s\n' "$@" > args
+for arg do case "$arg" in --effort*) exit 43 ;; esac; done
+thinking='{"id":"thought_level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}'
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id" ;;
+    *'"method":"session/new"'*)
+      printf '%s\n' "$line" > setup.json
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"conversation-1","configOptions":[%s]}}\n' "$id" "$thinking" ;;
+    *'"method":"session/load"'*)
+      printf '%s\n' "$line" > setup.json
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"previous turn"}}}}'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}\n' "$id" "$thinking" ;;
+    *'"method":"session/set_config_option"'*)
+      printf '%s\n' "$line" > effort.json
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}\n' "$id" "$thinking" ;;
+    *'"method":"session/prompt"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture response"}}}}'
+      if [ "$FIXTURE_CANCEL" = 1 ]; then prompt_id=$id; continue; fi
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
+    *'"method":"session/cancel"'*)
+      printf '%s\n' "$line" > cancel.json
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$prompt_id" ;;
+  esac
+done
+`
