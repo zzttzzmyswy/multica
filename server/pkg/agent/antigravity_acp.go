@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 )
 
 const antigravityACPSetupTimeout = 60 * time.Second
+const antigravityACPSettingsMaxBytes = 1 << 20
 
 func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt string, opts ExecOptions) (*Session, error) {
 	servers, err := b.antigravityACPMcpServers(opts.McpConfig)
@@ -234,7 +236,7 @@ func antigravityACPSettingsMode(cwd, settings string) (string, error) {
 			settings = filepath.Join(cwd, settings)
 		}
 		var err error
-		data, err = os.ReadFile(settings)
+		data, err = readAntigravityACPSettingsFile(settings)
 		if err != nil {
 			return "", fmt.Errorf("agy ACP: read agent --settings file: %w", err)
 		}
@@ -265,6 +267,38 @@ func antigravityACPSettingsMode(cwd, settings string) (string, error) {
 		return "default", nil
 	}
 	return *mode, nil
+}
+
+func readAntigravityACPSettingsFile(path string) ([]byte, error) {
+	// Refuse known pipes and devices before opening. Check the opened handle
+	// too, since the path or its symlink target can change after Stat.
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", path)
+	}
+	file, err := os.OpenFile(path, antigravityACPSettingsOpenFlags, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err = file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(file, antigravityACPSettingsMaxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > antigravityACPSettingsMaxBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes", antigravityACPSettingsMaxBytes)
+	}
+	return data, nil
 }
 
 func (b *antigravityBackend) antigravityACPMcpServers(raw json.RawMessage) ([]any, error) {

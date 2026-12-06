@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -145,6 +146,32 @@ func TestAntigravityACPReportsUnsupportedAgentSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "args")); !os.IsNotExist(err) {
 		t.Fatalf("agy was launched despite unsupported settings: %v", err)
+	}
+}
+
+func TestAntigravityACPSettingsRejectsFIFOWithoutWriter(t *testing.T) {
+	cwd := t.TempDir()
+	const name = "settings.json"
+	path := filepath.Join(cwd, name)
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, err := antigravityACPSettingsMode(cwd, name)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Fatalf("FIFO returned error %v, want regular-file rejection", err)
+		}
+	case <-time.After(2 * time.Second):
+		// Release a regressed reader so the failure leaves no blocked open.
+		if writer, err := os.OpenFile(path, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
+			_ = writer.Close()
+		}
+		t.Fatal("settings read blocked on a FIFO with no writer")
 	}
 }
 
