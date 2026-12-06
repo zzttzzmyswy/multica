@@ -241,7 +241,7 @@ func (b *antigravityBackend) runAntigravityACP(
 	}
 	if _, err := client.request(setup, "initialize", map[string]any{
 		"protocolVersion": 1,
-		"clientInfo":      map[string]string{"name": "multica-agent-sdk"},
+		"clientInfo":      map[string]string{"name": "multica-agent-sdk", "version": "0.2.0"},
 	}); err != nil {
 		return failure(setup, "initialize", err, opts.ResumeSessionID)
 	}
@@ -286,7 +286,9 @@ func (b *antigravityBackend) runAntigravityACP(
 
 	trySend(messages, Message{Type: MessageStatus, Status: "running", SessionID: sessionID})
 	if opts.SkillInvocation != nil {
-		prompt = opts.SkillInvocation.antigravityPrompt(!slashCommandsDisabled(b.cfg.LaunchPrefix, opts.ExtraArgs, opts.CustomArgs))
+		// agy ACP 1.5.25 does not expand the print-mode syntax for a
+		// selected workspace skill followed by the rest of the prompt.
+		prompt = opts.SkillInvocation.FallbackPrompt()
 	}
 	prompting.Store(true)
 	defer prompting.Store(false)

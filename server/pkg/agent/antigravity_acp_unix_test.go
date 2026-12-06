@@ -30,6 +30,9 @@ func TestAntigravityACPForwardsManagedMCPOnNewAndLoad(t *testing.T) {
 			session, err := backend.Execute(t.Context(), "Use test tools", ExecOptions{
 				Cwd: cwd, Timeout: 5 * time.Second, ResumeSessionID: resumeID,
 				CustomArgs: []string{"--effort=high"},
+				SkillInvocation: &SkillInvocation{Prompt: "Use test tools", Skills: []ExplicitSkill{
+					{Name: "fixture-skill", Directory: cwd, Body: "REQUIREMENT_FROM_SELECTED_SKILL"},
+				}},
 				McpConfig: json.RawMessage(`{"mcpServers":{
 					"fixture-stdio":{"command":"fixture","args":["serve"],"env":{"FIXTURE":"yes"}},
 					"fixture-http":{"type":"http","url":"http://localhost:1234/mcp","headers":{"X-Fixture":"yes"}},
@@ -75,6 +78,9 @@ func TestAntigravityACPForwardsManagedMCPOnNewAndLoad(t *testing.T) {
 			}
 			if effort, err := os.ReadFile(filepath.Join(cwd, "effort.json")); err != nil || !strings.Contains(string(effort), `"value":"high"`) {
 				t.Fatalf("ACP effort = %q, err = %v", effort, err)
+			}
+			if frame, err := os.ReadFile(filepath.Join(cwd, "prompt.json")); err != nil || !strings.Contains(string(frame), "REQUIREMENT_FROM_SELECTED_SKILL") {
+				t.Fatalf("ACP prompt dropped the selected skill: %q, err = %v", frame, err)
 			}
 		})
 	}
@@ -134,6 +140,7 @@ while IFS= read -r line; do
       printf '%s\n' "$line" > effort.json
       printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}\n' "$id" "$thinking" ;;
     *'"method":"session/prompt"'*)
+      printf '%s\n' "$line" > prompt.json
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"fixture response"}}}}'
       if [ "$FIXTURE_CANCEL" = 1 ]; then prompt_id=$id; continue; fi
       printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id" ;;
