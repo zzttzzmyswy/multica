@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -32,6 +33,10 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 	if err != nil {
 		return nil, fmt.Errorf("agy ACP working directory: %w", err)
 	}
+	customArgs, mode, err := b.antigravityACPArgs(cwd, &opts)
+	if err != nil {
+		return nil, err
+	}
 
 	runCtx, cancel := runContext(ctx, opts.Timeout)
 	procCtx, stopProcess := context.WithCancel(context.Background())
@@ -47,29 +52,7 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 	// Without a worker, agy 1.5.25 can expose the native tool under a name
 	// that we already assigned to an ACP entry.
 	args := []string{"acp", "--stdio", "--process-per-session", "--dangerously-skip-permissions", "--log-file", logPath}
-	blocked := maps.Clone(antigravityBlockedArgs)
-	for _, flag := range []string{"acp", "--stdio", "--process-per-session", "--worker", "--login"} {
-		blocked[flag] = blockedStandalone
-	}
-	blocked["--disable-slash-commands"] = blockedStandalone
-	for _, custom := range [][]string{opts.ExtraArgs, opts.CustomArgs} {
-		filtered := filterCustomArgs(custom, blocked, b.cfg.Logger)
-		for i := 0; i < len(filtered); i++ {
-			flag, value, inline := strings.Cut(filtered[i], "=")
-			if flag != "--effort" {
-				args = append(args, filtered[i])
-				continue
-			}
-			// ACP handles this print-mode flag as a session config option.
-			if !inline && i+1 < len(filtered) && !strings.HasPrefix(filtered[i+1], "-") {
-				i++
-				value = filtered[i]
-			}
-			if value != "" {
-				opts.ThinkingLevel = value
-			}
-		}
-	}
+	args = append(args, customArgs...)
 
 	cmd := b.cfg.commandAt(executable).exec(procCtx, args...)
 	hideAgentWindow(cmd)
@@ -152,7 +135,7 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 		defer os.Remove(logPath)
 		start := time.Now()
 		trySend(messages, Message{Type: MessageStatus, Status: "running"})
-		result := b.runAntigravityACP(runCtx, procCtx, client, stopProcess, cwd, prompt, opts, servers, apiKey != "",
+		result := b.runAntigravityACP(runCtx, procCtx, client, stopProcess, cwd, prompt, mode, opts, servers, apiKey != "",
 			supplements, &prompting, messages, logPath)
 		supplements.close()
 		killTimer := time.AfterFunc(time.Second, stopProcess)
@@ -188,6 +171,102 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 	return session, nil
 }
 
+func (b *antigravityBackend) antigravityACPArgs(cwd string, opts *ExecOptions) ([]string, string, error) {
+	blocked := maps.Clone(antigravityBlockedArgs)
+	for _, flag := range []string{"acp", "--stdio", "--process-per-session", "--worker", "--login", "--disable-slash-commands"} {
+		blocked[flag] = blockedStandalone
+	}
+	extra := filterCustomArgs(opts.ExtraArgs, blocked, b.cfg.Logger)
+	// Only an agent's settings are intended for agy. Daemon-wide settings
+	// can belong to another runtime and stay filtered as in print mode.
+	delete(blocked, "--settings")
+	custom := filterCustomArgs(opts.CustomArgs, blocked, b.cfg.Logger)
+	var args []string
+	var mode, settings string
+	for _, source := range [][]string{extra, custom} {
+		for i := 0; i < len(source); i++ {
+			flag, value, inline := strings.Cut(source[i], "=")
+			if flag != "--effort" && flag != "--mode" && flag != "--settings" {
+				args = append(args, source[i])
+				continue
+			}
+			if !inline && i+1 < len(source) && !strings.HasPrefix(source[i+1], "-") {
+				i++
+				value = source[i]
+			}
+			if value == "" {
+				if flag == "--effort" {
+					continue
+				}
+				return nil, "", fmt.Errorf("agy ACP: %s requires a value", flag)
+			}
+			switch flag {
+			case "--mode":
+				mode = value
+			case "--settings":
+				settings = value
+			case "--effort":
+				opts.ThinkingLevel = value
+			}
+		}
+	}
+	if settings != "" {
+		settingsMode, err := antigravityACPSettingsMode(cwd, settings)
+		if err != nil {
+			return nil, "", err
+		}
+		if mode == "" {
+			mode = settingsMode
+		}
+	}
+	return args, mode, nil
+}
+
+// Root --settings parses successfully in agy 1.5.25, but does not apply
+// agentMode to ACP workers. Translate the verified mode setting and fail
+// explicitly on other keys, which ACP has no general settings override for.
+func antigravityACPSettingsMode(cwd, settings string) (string, error) {
+	var data []byte
+	if strings.HasPrefix(strings.TrimSpace(settings), "{") {
+		data = []byte(settings)
+	} else {
+		if !filepath.IsAbs(settings) {
+			settings = filepath.Join(cwd, settings)
+		}
+		var err error
+		data, err = os.ReadFile(settings)
+		if err != nil {
+			return "", fmt.Errorf("agy ACP: read agent --settings file: %w", err)
+		}
+	}
+	var entries map[string]json.RawMessage
+	if err := json.Unmarshal(data, &entries); err != nil || entries == nil {
+		return "", errors.New("agy ACP: agent --settings must contain a JSON object")
+	}
+	var unsupported []string
+	for key := range entries {
+		if key != "agentMode" && key != "$schema" {
+			unsupported = append(unsupported, key)
+		}
+	}
+	if len(unsupported) > 0 {
+		sort.Strings(unsupported)
+		return "", fmt.Errorf("agy ACP: unsupported agent --settings keys %q with managed MCP; only agentMode can be applied", unsupported)
+	}
+	value, exists := entries["agentMode"]
+	if !exists {
+		return "", nil
+	}
+	var mode *string
+	if err := json.Unmarshal(value, &mode); err != nil || mode == nil {
+		return "", errors.New("agy ACP: agent --settings agentMode must be a string")
+	}
+	if *mode == "" {
+		return "default", nil
+	}
+	return *mode, nil
+}
+
 func (b *antigravityBackend) antigravityACPMcpServers(raw json.RawMessage) ([]any, error) {
 	var config struct {
 		McpServers map[string]json.RawMessage `json:"mcpServers"`
@@ -219,7 +298,7 @@ func (b *antigravityBackend) antigravityACPMcpServers(raw json.RawMessage) ([]an
 }
 
 func (b *antigravityBackend) runAntigravityACP(
-	ctx, procCtx context.Context, client *hermesClient, stopProcess context.CancelFunc, cwd, prompt string, opts ExecOptions,
+	ctx, procCtx context.Context, client *hermesClient, stopProcess context.CancelFunc, cwd, prompt, mode string, opts ExecOptions,
 	servers []any, hasAPIKey bool, supplements *antigravitySupplementSession, prompting *atomic.Bool, messages chan Message, logPath string,
 ) Result {
 	setup, cancelSetup := context.WithTimeout(ctx, antigravityACPSetupTimeout)
@@ -279,6 +358,16 @@ func (b *antigravityBackend) runAntigravityACP(
 		}
 	}
 	applyACPEffortOption(setup, client.request, "antigravity", b.cfg.Logger, sessionID, state, opts.ThinkingLevel, opts.Model == "" || opts.Model == model)
+	if mode != "" {
+		const method = "session/set_config_option"
+		configured, err := client.request(setup, method, map[string]string{"sessionId": sessionID, "configId": "mode", "value": mode})
+		if err != nil {
+			return failure(setup, method, fmt.Errorf("set execution mode %q: %w", mode, err), opts.ResumeSessionID)
+		}
+		if effective, ok := acpConfigOptionCurrentValue(configured, "mode"); !ok || effective != mode {
+			return failure(setup, method, fmt.Errorf("agy did not confirm execution mode %q (reported %q)", mode, effective), opts.ResumeSessionID)
+		}
+	}
 	if !stopOnSetupTimeout() || setup.Err() != nil {
 		return failure(setup, "session configuration", setup.Err(), opts.ResumeSessionID)
 	}

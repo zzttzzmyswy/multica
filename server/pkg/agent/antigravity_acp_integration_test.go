@@ -104,6 +104,32 @@ func TestAntigravityRealManagedMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("MULTICA_AGY_MOCK_PROVIDER") != "1" {
+		runAntigravityManagedMCPTurns(t, backend, opts, false)
+		return
+	}
+	settings := filepath.Join(opts.Cwd, "agent settings.json")
+	if err := os.WriteFile(settings, []byte(`{"agentMode":"plan"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name          string
+		custom, extra []string
+	}{
+		{name: "mode flag", custom: []string{"--mode", "plan"}, extra: []string{"--mode=accept-edits"}},
+		{name: "agent settings file", custom: []string{"--settings=" + filepath.Base(settings)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			caseOpts := opts
+			caseOpts.CustomArgs = tc.custom
+			caseOpts.ExtraArgs = append(tc.extra, "--settings", "missing-daemon-settings.json")
+			runAntigravityManagedMCPTurns(t, backend, caseOpts, true)
+		})
+	}
+}
+
+func runAntigravityManagedMCPTurns(t *testing.T, backend Backend, opts ExecOptions, wantPlan bool) {
+	t.Helper()
 	for _, turn := range []string{"new", "resumed"} {
 		session, err := backend.Execute(t.Context(), "Call the multica_stdio_probe and multica_http_probe tools with value test and report both results.", opts)
 		if err != nil {
@@ -127,6 +153,12 @@ func TestAntigravityRealManagedMCP(t *testing.T) {
 		result := <-session.Result
 		if result.Status != "completed" || result.SessionID == "" || len(found) != 2 {
 			t.Fatalf("%s: status=%s error=%s tools=%v output=%q", turn, result.Status, result.Error, found, result.Output)
+		}
+		if wantPlan {
+			if !strings.Contains(result.Output, "MCP fixture saw native plan mode") {
+				t.Fatalf("%s: model did not receive native plan instructions: %q", turn, result.Output)
+			}
+			t.Logf("%s: model received agy's expanded /plan instructions", turn)
 		}
 		if opts.ResumeSessionID != "" && result.SessionID != opts.ResumeSessionID {
 			t.Fatalf("resume changed conversation: %q -> %q", opts.ResumeSessionID, result.SessionID)
@@ -194,6 +226,7 @@ func agyModelFixture(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Contents []struct {
 			Parts []struct {
+				Text             string          `json:"text"`
 				FunctionResponse json.RawMessage `json:"functionResponse"`
 			} `json:"parts"`
 		} `json:"contents"`
@@ -228,7 +261,20 @@ func agyModelFixture(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(parts) == 0 {
-		parts = []any{map[string]string{"text": "MCP fixture finished"}}
+		text := "MCP fixture finished"
+	planStatus:
+		for i := len(request.Contents) - 1; i >= 0; i-- {
+			for _, part := range request.Contents[i].Parts {
+				if !strings.Contains(part.Text, "<USER_REQUEST>") {
+					continue
+				}
+				if strings.Contains(part.Text, "<USER_REQUEST>\n/plan ") && strings.Contains(part.Text, "<PLAN>") {
+					text = "MCP fixture saw native plan mode"
+				}
+				break planStatus
+			}
+		}
+		parts = []any{map[string]string{"text": text}}
 	}
 	response, _ := json.Marshal(map[string]any{
 		"candidates": []any{map[string]any{

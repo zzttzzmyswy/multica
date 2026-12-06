@@ -29,7 +29,8 @@ func TestAntigravityACPForwardsManagedMCPOnNewAndLoad(t *testing.T) {
 			}
 			session, err := backend.Execute(t.Context(), "Use test tools", ExecOptions{
 				Cwd: cwd, Timeout: 5 * time.Second, ResumeSessionID: resumeID,
-				CustomArgs: []string{"--effort=high"},
+				CustomArgs: []string{"--effort=high", `--settings={"agentMode":"plan"}`},
+				ExtraArgs:  []string{"--settings", "missing-daemon-settings.json"},
 				SkillInvocation: &SkillInvocation{Prompt: "Use test tools", Skills: []ExplicitSkill{
 					{Name: "fixture-skill", Directory: cwd, Body: "REQUIREMENT_FROM_SELECTED_SKILL"},
 				}},
@@ -79,6 +80,9 @@ func TestAntigravityACPForwardsManagedMCPOnNewAndLoad(t *testing.T) {
 			if effort, err := os.ReadFile(filepath.Join(cwd, "effort.json")); err != nil || !strings.Contains(string(effort), `"value":"high"`) {
 				t.Fatalf("ACP effort = %q, err = %v", effort, err)
 			}
+			if mode, err := os.ReadFile(filepath.Join(cwd, "mode.json")); err != nil || !strings.Contains(string(mode), `"value":"plan"`) {
+				t.Fatalf("ACP mode = %q, err = %v", mode, err)
+			}
 			if frame, err := os.ReadFile(filepath.Join(cwd, "prompt.json")); err != nil || !strings.Contains(string(frame), "REQUIREMENT_FROM_SELECTED_SKILL") {
 				t.Fatalf("ACP prompt dropped the selected skill: %q, err = %v", frame, err)
 			}
@@ -119,10 +123,35 @@ func TestAntigravityACPCancelsPrompt(t *testing.T) {
 	}
 }
 
+func TestAntigravityACPReportsUnsupportedAgentSettings(t *testing.T) {
+	cwd := t.TempDir()
+	bin := filepath.Join(cwd, "agy")
+	writeTestExecutable(t, bin, []byte(fakeAntigravityACP))
+	backend, err := New("antigravity", Config{ExecutablePath: bin, Logger: quietAntigravityLogger()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := backend.Execute(t.Context(), "This prompt must not run under different settings", ExecOptions{
+		Cwd: cwd, Timeout: 5 * time.Second, McpConfig: json.RawMessage(`{"mcpServers":{}}`),
+		CustomArgs: []string{"--settings", `{"orchestrator":{"planner":"Planner (High)","executor":"Executor (Low)"}}`},
+	})
+	if session != nil {
+		for range session.Messages {
+		}
+		<-session.Result
+	}
+	if err == nil || !strings.Contains(err.Error(), "orchestrator") || strings.Contains(err.Error(), "Planner (High)") {
+		t.Fatalf("expected a user-facing error naming the unsupported setting, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(cwd, "args")); !os.IsNotExist(err) {
+		t.Fatalf("agy was launched despite unsupported settings: %v", err)
+	}
+}
+
 const fakeAntigravityACP = `#!/bin/sh
 [ "$1 $2" = "acp --stdio" ] || exit 42
 printf '%s\n' "$@" > args
-for arg do case "$arg" in --effort*) exit 43 ;; esac; done
+for arg do case "$arg" in --effort*|--mode*|--settings*) exit 43 ;; esac; done
 thinking='{"id":"thought_level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low"},{"value":"high"}]}'
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
@@ -136,6 +165,9 @@ while IFS= read -r line; do
       printf '%s\n' "$line" > setup.json
       printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"previous turn"}}}}'
       printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}\n' "$id" "$thinking" ;;
+    *'"method":"session/set_config_option"'*'"configId":"mode"'*)
+      printf '%s\n' "$line" > mode.json
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[{"id":"mode","currentValue":"plan"}]}}\n' "$id" ;;
     *'"method":"session/set_config_option"'*)
       printf '%s\n' "$line" > effort.json
       printf '{"jsonrpc":"2.0","id":%s,"result":{"configOptions":[%s]}}\n' "$id" "$thinking" ;;

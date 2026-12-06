@@ -145,7 +145,7 @@ Claude Code와 Codex 런타임 페이지에는 **한도**도 표시됩니다. CL
 
 | 도구 | 읽는 사용자 수준 설정 |
 |---|---|
-| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · 관리형 MCP는 ACP를 통해 stdio와 Streamable HTTP를 사용합니다. agy 1.5.25 이상을 사용하세요. |
+| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · 관리형 MCP는 ACP를 통해 stdio와 Streamable HTTP를 사용합니다. agy 1.5.25 이상을 사용하세요. 관리형 MCP를 사용하는 경우 에이전트의 `--settings`에는 `agentMode`만 지정할 수 있습니다. `orchestrator` 등 다른 설정이 있으면 실행이 시작되기 전에 실패합니다. |
 | Claude Code | `~/.claude.json`의 `mcpServers`와 활성화된 플러그인의 MCP 서버 |
 | Codex | `$CODEX_HOME/config.toml`(기본값 `~/.codex/config.toml`)의 `mcp_servers` |
 | Cursor Agent | `~/.cursor/mcp.json`의 `mcpServers` |

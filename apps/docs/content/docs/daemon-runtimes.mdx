@@ -145,7 +145,7 @@ Once an agent has an MCP configuration (even an empty one), Multica generates a 
 
 | Tool | User-level configuration read |
 |---|---|
-| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · Managed MCP uses Antigravity ACP with stdio and Streamable HTTP. Use agy 1.5.25 or later. |
+| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · Managed MCP uses Antigravity ACP with stdio and Streamable HTTP. Use agy 1.5.25 or later. With managed MCP, agent-level `--settings` supports `agentMode` only. Other settings, including `orchestrator`, cause the run to fail before starting. |
 | Claude Code | `mcpServers` in `~/.claude.json`, plus MCP servers from enabled plugins |
 | Codex | `mcp_servers` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` in `~/.cursor/mcp.json` |

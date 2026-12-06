@@ -145,7 +145,7 @@ Dès qu'un agent a une configuration MCP (même vide), Multica génère une conf
 
 | Outil | Configuration de niveau utilisateur lue |
 |---|---|
-| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · Les serveurs MCP gérés utilisent ACP avec stdio et Streamable HTTP. Utilisez agy 1.5.25 ou une version ultérieure. |
+| Antigravity CLI | `mcpServers` · `~/.gemini/config/mcp_config.json` · Les serveurs MCP gérés utilisent ACP avec stdio et Streamable HTTP. Utilisez agy 1.5.25 ou une version ultérieure. Avec MCP géré, seul `agentMode` est pris en charge dans `--settings` pour un agent. Les autres réglages, dont `orchestrator`, empêchent le démarrage de l’exécution. |
 | Claude Code | `mcpServers` dans `~/.claude.json`, plus les serveurs MCP des plugins activés |
 | Codex | `mcp_servers` dans `$CODEX_HOME/config.toml` (par défaut `~/.codex/config.toml`) |
 | Cursor Agent | `mcpServers` dans `~/.cursor/mcp.json` |
