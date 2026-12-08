@@ -8312,7 +8312,9 @@ func resolveTaskModelSelection(
 	// drop a level: on a lookup error or a fallback/empty catalog we keep the
 	// persisted level and let the CLI object, unless the binary itself has no
 	// such effort flag (MUL-7691).
-	if sel.ThinkingLevel != "" {
+	// agy models lists model/effort combinations without a per-model option
+	// schema. The ACP session validates the requested level after loading.
+	if sel.ThinkingLevel != "" && provider != "antigravity" {
 		check, err := agent.CheckThinkingLevelWith(loadCatalog, provider, sel.Model, sel.ThinkingLevel)
 		if err != nil {
 			taskLog.Warn("thinking_level: catalog cannot validate; passing through",
