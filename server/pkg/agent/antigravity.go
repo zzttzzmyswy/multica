@@ -495,6 +495,9 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 
 	go func() {
 		<-runCtx.Done()
+		// Capture any freshly spawned setsid descendants before closing stdout,
+		// so a fast SIGPIPE exit cannot reparent them before cleanup.finish().
+		cleanup.snapshotSync()
 		_ = stdout.Close()
 	}()
 
@@ -643,8 +646,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		turn.confirmInjected(supplements, transcript, streamSessionID)
 		supplements.end()
 		cleanupErr := cleanup.finish(cmd, nil, func() { _ = stdout.Close() }, runCtx.Err() == nil)
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		if cleanup.signalled || cleanupErr != nil {
+			stopProcess()
+		}
+		waitErr := waitAntigravityProcess(cmd, cleanupErr, antigravityUnconfirmedWaitBudget)
 		if cleanup.signalled && cleanupErr == nil && sawStreamResult && antigravityResultStatus(streamResultStatus) == "completed" {
 			waitErr = nil
 		}

@@ -11,12 +11,83 @@ import (
 )
 
 const (
-	antigravityCleanupBudget       = 10 * time.Second
-	antigravityCleanupGrace        = time.Second
-	antigravityCleanupTermGrace    = 500 * time.Millisecond
-	antigravityCleanupPollInterval = 20 * time.Millisecond
-	antigravityCleanupScanInterval = 500 * time.Millisecond
+	antigravityCleanupBudget         = 10 * time.Second
+	antigravityCleanupGrace          = time.Second
+	antigravityCleanupTermGrace      = 500 * time.Millisecond
+	antigravityCleanupPollInterval   = 20 * time.Millisecond
+	antigravityCleanupScanInterval   = 500 * time.Millisecond
+	antigravityUnconfirmedWaitBudget = time.Second
 )
+
+// antigravityGroupProcessTracker is used on platforms without pidfd/Darwin
+// birth-identity tracking (e.g. Windows). Unlike piGroupProcessTracker,
+// remaining() reports a non-empty PID slice with nil error while the process
+// group is still active so finish() retries across its full cleanup budget
+// before failing closed.
+type antigravityGroupProcessTracker struct {
+	cmd  *exec.Cmd
+	gone func(*exec.Cmd, time.Duration) bool
+}
+
+func (*antigravityGroupProcessTracker) unobservedTools() bool { return false }
+func (*antigravityGroupProcessTracker) snapshot(bool) error   { return nil }
+func (*antigravityGroupProcessTracker) close()                {}
+
+func (t *antigravityGroupProcessTracker) signal(sig syscall.Signal) error {
+	if t.cmd != nil {
+		signalProcessGroup(t.cmd, sig)
+	}
+	return nil
+}
+
+func (t *antigravityGroupProcessTracker) remaining() ([]int, error) {
+	gone := t.gone
+	if gone == nil {
+		gone = waitProcessGroupGone
+	}
+	if gone(t.cmd, 0) {
+		return nil, nil
+	}
+	if t.cmd != nil && t.cmd.Process != nil && t.cmd.Process.Pid > 0 {
+		return []int{t.cmd.Process.Pid}, nil
+	}
+	return []int{-1}, nil
+}
+
+// waitAntigravityProcess reaps cmd and releases its process group. When
+// cleanupErr is non-nil (for example a root process stuck in uninterruptible
+// sleep), waiting is bounded so the backend still delivers its diagnostic
+// cleanup_unconfirmed result promptly instead of hanging until the daemon's
+// handoff timeout. If the wait times out, a background reaper continues waiting
+// and releases the process group once cmd eventually exits.
+func waitAntigravityProcess(cmd *exec.Cmd, cleanupErr error, budget time.Duration) error {
+	return waitAntigravityProcessWith(cmd.Wait, func() { releaseProcessGroup(cmd) }, cleanupErr, budget)
+}
+
+func waitAntigravityProcessWith(waitFn func() error, releaseFn func(), cleanupErr error, budget time.Duration) error {
+	if cleanupErr == nil {
+		err := waitFn()
+		releaseFn()
+		return err
+	}
+	if budget <= 0 {
+		budget = antigravityUnconfirmedWaitBudget
+	}
+	waitDone := make(chan error, 1)
+	go func() {
+		err := waitFn()
+		releaseFn()
+		waitDone <- err
+	}()
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case err := <-waitDone:
+		return err
+	case <-timer.C:
+		return nil
+	}
+}
 
 // antigravityRunCleanup tracks and terminates agy's full descendant tree,
 // including tool commands that agy spawns in detached sessions/process groups
@@ -39,7 +110,7 @@ type antigravityRunCleanup struct {
 }
 
 func newAntigravityRunCleanup(cmd *exec.Cmd, logger *slog.Logger) *antigravityRunCleanup {
-	return newAntigravityRunCleanupWithTracker(cmd, newPiProcessTracker(cmd), logger)
+	return newAntigravityRunCleanupWithTracker(cmd, newAntigravityProcessTracker(cmd), logger)
 }
 
 func newAntigravityRunCleanupWithTracker(cmd *exec.Cmd, tracker piProcessTracker, logger *slog.Logger) *antigravityRunCleanup {

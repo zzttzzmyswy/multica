@@ -143,15 +143,17 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 		start := time.Now()
 		trySend(messages, Message{Type: MessageStatus, Status: "running"})
 		result := b.runAntigravityACP(runCtx, procCtx, client, stopProcess, cwd, prompt, mode, opts, servers, apiKey != "",
-			supplements, &prompting, &terminalObserved, messages, logPath)
+			supplements, cleanup, &prompting, &terminalObserved, messages, logPath)
 		if runCtx.Err() == nil {
 			terminalObserved.Store(true)
 		}
 		supplements.close()
 		cleanupErr := cleanup.finish(cmd, func() { _ = stdin.Close() }, func() { _ = stdout.Close() }, runCtx.Err() == nil)
 		<-readerDone
-		_ = cmd.Wait()
-		releaseProcessGroup(cmd)
+		if cleanup.signalled || cleanupErr != nil {
+			stopProcess()
+		}
+		_ = waitAntigravityProcess(cmd, cleanupErr, antigravityUnconfirmedWaitBudget)
 		result.DurationMs = time.Since(start).Milliseconds()
 		result.Output, _ = answer.result()
 		if cleanupErr != nil {
@@ -346,7 +348,7 @@ func (b *antigravityBackend) antigravityACPMcpServers(raw json.RawMessage) ([]an
 
 func (b *antigravityBackend) runAntigravityACP(
 	ctx, procCtx context.Context, client *hermesClient, stopProcess context.CancelFunc, cwd, prompt, mode string, opts ExecOptions,
-	servers []any, hasAPIKey bool, supplements *antigravitySupplementSession, prompting, terminalObserved *atomic.Bool, messages chan Message, logPath string,
+	servers []any, hasAPIKey bool, supplements *antigravitySupplementSession, cleanup *antigravityRunCleanup, prompting, terminalObserved *atomic.Bool, messages chan Message, logPath string,
 ) Result {
 	setup, cancelSetup := context.WithTimeout(ctx, antigravityACPSetupTimeout)
 	defer cancelSetup()
@@ -449,6 +451,9 @@ func (b *antigravityBackend) runAntigravityACP(
 		case <-ticks:
 			transcript.scan(sessionID, supplements.inflightMarkers(), supplements.receipt)
 		case <-ctx.Done():
+			// Capture any freshly spawned setsid descendants before notifying
+			// agy to cancel, so a fast worker exit cannot reparent them first.
+			cleanup.snapshotSync()
 			// Bound both the write and the response. An agy that isn't
 			// draining stdin cannot strand cancellation or its process tree.
 			go func() { _ = client.notify("session/cancel", map[string]string{"sessionId": sessionID}) }()
