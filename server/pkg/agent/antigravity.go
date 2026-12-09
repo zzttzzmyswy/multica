@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -428,10 +429,12 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
+	procCtx, stopProcess := context.WithCancel(context.Background())
 
 	logFile, err := os.CreateTemp("", "multica-agy-log-*.log")
 	if err != nil {
 		cancel()
+		stopProcess()
 		return nil, fmt.Errorf("create agy log file: %w", err)
 	}
 	logPath := logFile.Name()
@@ -444,7 +447,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
 
-	cmd := b.cfg.commandAt(execPath).exec(runCtx, args...)
+	cmd := b.cfg.commandAt(execPath).exec(procCtx, args...)
 	hideAgentWindow(cmd)
 	b.cfg.logAgentCommand(cmd, newAgentCommandLogArgs(args))
 	cmd.WaitDelay = 10 * time.Second
@@ -456,6 +459,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		cancel()
+		stopProcess()
 		_ = os.Remove(logPath)
 		return nil, fmt.Errorf("agy stdout pipe: %w", err)
 	}
@@ -477,22 +481,29 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		supplements.close()
 		cancel()
+		stopProcess()
 		_ = os.Remove(logPath)
 		return nil, fmt.Errorf("start agy: %w", err)
 	}
+	cleanup := newAntigravityRunCleanup(cmd, b.cfg.Logger)
 
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
+	var terminalObserved atomic.Bool
 
 	go func() {
 		<-runCtx.Done()
+		// Capture any freshly spawned setsid descendants before closing stdout,
+		// so a fast SIGPIPE exit cannot reparent them before cleanup.finish().
+		cleanup.snapshotSync()
 		_ = stdout.Close()
 	}()
 
 	go func() {
 		defer cancel()
+		defer stopProcess()
 		defer close(msgCh)
 		defer close(resCh)
 		defer os.Remove(logPath)
@@ -503,6 +514,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		var streamModel string
 		var streamSessionID string
 		var streamResultStatus string
+		var sawStreamResult bool
 		var streamResultError string
 		var streamResponse string
 		var streamResultUsage *antigravityStreamUsage
@@ -564,6 +576,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 					}
 					turn.confirmInjected(supplements, transcript, streamSessionID)
 					for _, message := range antigravityToolMessages(event.StepUpdate, streamTools) {
+						cleanup.snapshot()
 						// Tool lifecycle events also drive the daemon's in-flight
 						// counter. Unlike best-effort text, neither half may be
 						// dropped when a transcript consumer temporarily falls behind.
@@ -586,6 +599,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 				case "result":
 					if event.Result == nil {
 						continue
+					}
+					sawStreamResult = true
+					if runCtx.Err() == nil {
+						terminalObserved.Store(true)
 					}
 					turn.confirmInjected(supplements, transcript, streamSessionID)
 					supplements.end()
@@ -623,10 +640,19 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			b.cfg.Logger.Warn("agy stdout scanner error", "err", err)
 		}
 
+		if runCtx.Err() == nil {
+			terminalObserved.Store(true)
+		}
 		turn.confirmInjected(supplements, transcript, streamSessionID)
 		supplements.end()
-		waitErr := cmd.Wait()
-		releaseProcessGroup(cmd)
+		cleanupErr := cleanup.finish(cmd, nil, func() { _ = stdout.Close() }, runCtx.Err() == nil)
+		if cleanup.signalled || cleanupErr != nil {
+			stopProcess()
+		}
+		waitErr := waitAntigravityProcess(cmd, cleanupErr, antigravityUnconfirmedWaitBudget)
+		if cleanup.signalled && cleanupErr == nil && sawStreamResult && antigravityResultStatus(streamResultStatus) == "completed" {
+			waitErr = nil
+		}
 		// Remove the managed hooks before the result is reported, so a
 		// follow-up run never observes them.
 		supplements.close()
@@ -710,6 +736,17 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			}
 		}
 
+		if cleanupErr != nil {
+			b.cfg.Logger.Warn("agy process cleanup unconfirmed", "pid", cmd.Process.Pid, "error", cleanupErr)
+			detail := fmt.Sprintf("agy process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task.", cleanupErr)
+			if finalError != "" {
+				finalError = detail + " " + finalError
+			} else {
+				finalError = detail
+			}
+			finalStatus = "cleanup_unconfirmed"
+		}
+
 		b.cfg.Logger.Info("agy finished", "pid", cmd.Process.Pid, "status", finalStatus, "duration", duration.Round(time.Millisecond).String())
 
 		// agy result.usage is cumulative across a resumed conversation, while
@@ -737,7 +774,12 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}()
 
-	session := &Session{Messages: msgCh, Result: resCh}
+	session := &Session{
+		Messages:         msgCh,
+		Result:           resCh,
+		CleanupRequired:  true,
+		TerminalObserved: terminalObserved.Load,
+	}
 	switch {
 	case supplements != nil:
 		session.Supplement = supplements.supplement
