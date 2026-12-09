@@ -10942,15 +10942,18 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 		}
 	}
 	// awaitTerminalResult gives a backend that advertises an authoritative
-	// terminal boundary one bounded chance to hand over its result after a
-	// cancellation won the outer select. Result delivery is the linearization
-	// point: TerminalObserved must be published before that send, so checking it
-	// afterwards preserves a provider outcome without racing a flag read. A
-	// delivered non-authoritative result is still returned to the idle-watchdog
-	// caller for re-tagging; ordinary upstream cancellation deliberately ignores
-	// it and keeps the existing generic cancelled disposition.
+	// terminal boundary or requires process cleanup confirmation one bounded
+	// chance to hand over its result after a cancellation won the outer select.
+	// Result delivery is the linearization point: TerminalObserved must be
+	// published before that send, so checking it afterwards preserves a provider
+	// outcome without racing a flag read. When CleanupRequired is set without
+	// TerminalObserved, we still await Result for cleanup confirmation, while
+	// authoritative remains false. A delivered non-authoritative result is still
+	// returned to the idle-watchdog caller for re-tagging; ordinary upstream
+	// cancellation deliberately ignores it (except cleanup_unconfirmed) and keeps
+	// the existing generic cancelled disposition.
 	awaitTerminalResult := func(trigger string) (result agent.Result, delivered, authoritative bool) {
-		if !handsOverTerminal {
+		if !handsOverTerminal && !session.CleanupRequired {
 			return agent.Result{}, false, false
 		}
 		if trigger == "idle_watchdog" {
@@ -10970,7 +10973,7 @@ func (d *Daemon) executeAndDrain(ctx context.Context, backend agent.Backend, pro
 			if !ok {
 				return agent.Result{}, false, false
 			}
-			return result, true, terminalObserved()
+			return result, true, handsOverTerminal && terminalObserved()
 		case <-timer.C:
 			if trigger == "idle_watchdog" {
 				taskLog.Warn("backend did not hand over a result within the budget; classifying by liveness",

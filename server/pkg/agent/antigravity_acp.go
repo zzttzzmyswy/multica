@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -95,11 +94,13 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 	if err := startOwnedProcessTree(cmd, b.cfg.Logger); err != nil {
 		return fail(fmt.Errorf("start agy ACP: %w", err))
 	}
+	cleanup := newAntigravityRunCleanup(cmd, b.cfg.Logger)
 
 	messages := make(chan Message, 256)
 	results := make(chan Result, 1)
 	readerDone := make(chan struct{})
 	var prompting atomic.Bool
+	var terminalObserved atomic.Bool
 	var answer acpDeliverableTracker
 	client := &hermesClient{
 		cfg:                b.cfg,
@@ -117,6 +118,9 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 			if msg.Type == MessageToolUse {
 				msg.Input = antigravityToolInput(msg.Input)
 			}
+			if msg.Type == MessageToolUse || msg.Type == MessageToolResult {
+				cleanup.snapshot()
+			}
 			answer.observe(msg)
 			trySend(messages, msg)
 		},
@@ -132,36 +136,45 @@ func (b *antigravityBackend) executeACP(ctx context.Context, executable, prompt 
 
 	go func() {
 		defer cancel()
+		defer stopProcess()
 		defer close(messages)
 		defer close(results)
 		defer os.Remove(logPath)
 		start := time.Now()
 		trySend(messages, Message{Type: MessageStatus, Status: "running"})
 		result := b.runAntigravityACP(runCtx, procCtx, client, stopProcess, cwd, prompt, mode, opts, servers, apiKey != "",
-			supplements, &prompting, messages, logPath)
-		supplements.close()
-		killTimer := time.AfterFunc(time.Second, stopProcess)
-		_ = stdin.Close()
-		select {
-		case <-readerDone:
-		case <-time.After(time.Second):
-			stopProcess()
+			supplements, &prompting, &terminalObserved, messages, logPath)
+		if runCtx.Err() == nil {
+			terminalObserved.Store(true)
 		}
-		_ = cmd.Wait()
-		killTimer.Stop()
+		supplements.close()
+		cleanupErr := cleanup.finish(cmd, func() { _ = stdin.Close() }, func() { _ = stdout.Close() }, runCtx.Err() == nil)
 		<-readerDone
-		signalProcessGroup(cmd, syscall.SIGKILL)
-		stopProcess()
+		_ = cmd.Wait()
 		releaseProcessGroup(cmd)
 		result.DurationMs = time.Since(start).Milliseconds()
 		result.Output, _ = answer.result()
-		if result.Status == "failed" {
+		if cleanupErr != nil {
+			b.cfg.Logger.Warn("agy ACP process cleanup unconfirmed", "pid", cmd.Process.Pid, "error", cleanupErr)
+			detail := fmt.Sprintf("agy process cleanup unconfirmed: %v; background processes may still be running. Check them before manually rerunning this task.", cleanupErr)
+			if result.Error != "" {
+				result.Error = detail + " " + result.Error
+			} else {
+				result.Error = detail
+			}
+			result.Status = "cleanup_unconfirmed"
+		} else if result.Status == "failed" {
 			result.Error = withAgentStderr(result.Error, "agy", stderr.Tail())
 		}
 		results <- result
 	}()
 
-	session := &Session{Messages: messages, Result: results, CleanupRequired: true}
+	session := &Session{
+		Messages:         messages,
+		Result:           results,
+		CleanupRequired:  true,
+		TerminalObserved: terminalObserved.Load,
+	}
 	if supplements != nil {
 		session.Supplement, session.SupplementReady = supplements.supplement, supplements.ready
 	} else if supplementErr != nil {
@@ -333,7 +346,7 @@ func (b *antigravityBackend) antigravityACPMcpServers(raw json.RawMessage) ([]an
 
 func (b *antigravityBackend) runAntigravityACP(
 	ctx, procCtx context.Context, client *hermesClient, stopProcess context.CancelFunc, cwd, prompt, mode string, opts ExecOptions,
-	servers []any, hasAPIKey bool, supplements *antigravitySupplementSession, prompting *atomic.Bool, messages chan Message, logPath string,
+	servers []any, hasAPIKey bool, supplements *antigravitySupplementSession, prompting, terminalObserved *atomic.Bool, messages chan Message, logPath string,
 ) Result {
 	setup, cancelSetup := context.WithTimeout(ctx, antigravityACPSetupTimeout)
 	defer cancelSetup()
@@ -448,6 +461,10 @@ func (b *antigravityBackend) runAntigravityACP(
 			if ctx.Err() != nil {
 				continue
 			}
+			// Publish the authoritative terminal boundary before scanning
+			// transcripts or tearing down the process tree so the idle
+			// watchdog cannot reclassify a decided turn as a hang.
+			terminalObserved.Store(true)
 			if reply.err != nil {
 				return failure(ctx, "session/prompt", reply.err, sessionID)
 			}
