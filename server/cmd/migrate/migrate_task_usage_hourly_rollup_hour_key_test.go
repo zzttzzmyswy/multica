@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// TestTaskUsageHourlyRollupConservesLegacyHourTotals upgrades a pre-735 hour
+// TestTaskUsageHourlyRollupConservesLegacyHourTotals upgrades a pre-739 hour
 // whose single hourly row combines standalone and squad usage, re-dirties one
 // run's usage, and recomputes: the rollup must still total the raw usage and
 // split it per squad, whichever side was touched.
@@ -34,7 +34,7 @@ func TestTaskUsageHourlyRollupConservesLegacyHourTotals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 			defer cancel()
-			pool, schema := newPre735TaskUsageSchema(ctx, t)
+			pool, schema := newPre739TaskUsageSchema(ctx, t)
 
 			const (
 				wsID    = "00000000-0000-0000-0000-000000000001"
@@ -48,7 +48,7 @@ func TestTaskUsageHourlyRollupConservesLegacyHourTotals(t *testing.T) {
 				}
 			}
 
-			// Pre-735 state: every run's usage sits in one hourly row without
+			// Pre-739 state: every run's usage sits in one hourly row without
 			// a squad dimension.
 			exec(`INSERT INTO agent (id, workspace_id) VALUES ($1, $2)`, agentID, wsID)
 			var rawTotal int64
@@ -87,6 +87,7 @@ func TestTaskUsageHourlyRollupConservesLegacyHourTotals(t *testing.T) {
 					"745_task_usage_hourly_dirty_drop_legacy_key",
 					"746_task_usage_hourly_squad_rollback_merge",
 					"759_task_usage_hourly_rollup_hour_key",
+					"825_task_usage_hourly_rollup_hour_range",
 				}, "up"),
 				SchemaMigrationsTable: schema + ".schema_migrations",
 				AdvisoryLockKey:       int64(rand.Uint64()&0x7fffffffffffffff) | 1,

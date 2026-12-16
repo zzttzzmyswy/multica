@@ -48,7 +48,11 @@ const issue = (key: string) => ({
 const requests: { path: string; workspace: string }[] = [];
 const inboxListeners = new Set<(payload: { slug: string; issueKey: string }) => void>();
 const held: { path: string; response: ServerResponse; payload: unknown }[] = [];
-let holdA = false;
+// Searches in synthetic-a for this exact query are held. Keyed by query, not
+// just by workspace: a search an earlier test aborted (its palette remounted on
+// a workspace switch) can still reach this in-process server seconds later,
+// once the shared event loop gets to its socket, and must not be counted here.
+let holdQuery: string | null = null;
 let baseUrl = "";
 let queryClient: QueryClient;
 const originalDesktopAPI = window.desktopAPI;
@@ -90,12 +94,14 @@ function payloadFor(path: string, workspace: string): unknown {
 }
 
 const server = createServer((request, response) => {
-  const path = new URL(request.url ?? "/", "http://fixture").pathname;
+  const url = new URL(request.url ?? "/", "http://fixture");
+  const path = url.pathname;
   const workspace = String(request.headers["x-workspace-slug"] ?? "");
   requests.push({ path, workspace });
   const payload = payloadFor(path, workspace);
   response.setHeader("Content-Type", "application/json");
-  if (holdA && workspace === "synthetic-a" && path.endsWith("/search")) {
+  if (holdQuery !== null && workspace === "synthetic-a" && path.endsWith("/search")
+    && url.searchParams.get("q") === holdQuery) {
     held.push({ path, response, payload });
     return;
   }
@@ -177,7 +183,7 @@ afterEach(() => {
   cleanup();
   useSearchStore.getState().setOpen(false);
   queryClient?.clear();
-  holdA = false;
+  holdQuery = null;
   for (const { response, payload } of held.splice(0)) response.end(JSON.stringify(payload));
 });
 
@@ -209,8 +215,8 @@ it("resets completed search rows through a native notification workspace switch"
 it("cancels an in-flight search when the production router switches workspace", async () => {
   await mountShell();
   await openSearch();
-  holdA = true;
-  fireEvent.change(input(), { target: { value: "alpha" } });
+  holdQuery = "alpha held";
+  fireEvent.change(input(), { target: { value: holdQuery } });
   // The fixture enables docs_v1, so a scope-"all" search issues exactly three
   // requests: issues, projects and docs. Name them instead of counting whatever
   // happened to arrive — a count derived from the same stream it checks is true

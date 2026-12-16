@@ -1177,19 +1177,25 @@ func TestCompleteAttachmentUpload_RefusedAfterProjectRevocation(t *testing.T) {
 		want   string
 	}{
 		{
-			name:   "issue target",
-			target: func(f privateProjectFixture) presignUploadRequest { return presignUploadRequest{IssueID: f.secretIssue} },
-			want:   "the issue this upload targeted is no longer available",
+			name: "issue target",
+			target: func(f privateProjectFixture) presignUploadRequest {
+				return presignUploadRequest{IssueID: f.secretIssue}
+			},
+			want: "the issue this upload targeted is no longer available",
 		},
 		{
-			name:   "comment target",
-			target: func(f privateProjectFixture) presignUploadRequest { return presignUploadRequest{CommentID: f.secretComment} },
-			want:   "the comment this upload targeted is no longer available",
+			name: "comment target",
+			target: func(f privateProjectFixture) presignUploadRequest {
+				return presignUploadRequest{CommentID: f.secretComment}
+			},
+			want: "the comment this upload targeted is no longer available",
 		},
 		{
 			name:   "replay of a published issue attachment",
 			replay: true,
-			target: func(f privateProjectFixture) presignUploadRequest { return presignUploadRequest{IssueID: f.secretIssue} },
+			target: func(f privateProjectFixture) presignUploadRequest {
+				return presignUploadRequest{IssueID: f.secretIssue}
+			},
 		},
 		{
 			name:   "replay of an attachment adopted into a private comment",
@@ -1275,5 +1281,27 @@ func adoptIntoNewComment(t *testing.T, issueID, attachmentID, userID string) {
 		`UPDATE attachment SET issue_id = NULL, comment_id = $2 WHERE id = $1`,
 		attachmentID, commentID); err != nil {
 		t.Fatalf("bind attachment to comment: %v", err)
+	}
+}
+
+// Completion can wait for a session lock after reading project visibility.
+// A request-scoped read from before that wait is no authority to publish.
+func TestUploadRevalidationAfterCachedProjectAccess(t *testing.T) {
+	store := installDirectUploadStorage(t)
+	f := newPrivateProjectFixture(t)
+	p := presignUpload(t, presignUploadRequest{IssueID: f.secretIssue, Filename: "a.txt", ContentType: "text/plain", SizeBytes: 2}, f.insider, testWorkspaceID)
+	store.putStagingObject(store.presignedKeys[0], []byte("hi"), "text/plain")
+	r := withRequestReads(httptest.NewRequest(http.MethodPost, "/api/attachments/"+p.AttachmentID+"/complete-upload", nil))
+	r.Header.Set("X-User-ID", f.insider)
+	r.Header.Set("X-Workspace-ID", testWorkspaceID)
+	r = testutil.WithURLParams(r, "id", p.AttachmentID)
+	if !testHandler.requireProjectVisible(httptest.NewRecorder(), r, testWorkspaceID, parseUUID(f.projectID), http.StatusConflict, "hidden") {
+		t.Fatal("expected access before revocation")
+	}
+	revokeProjectMembership(t, f.projectID, f.insider)
+	w := httptest.NewRecorder()
+	testHandler.CompleteAttachmentUpload(w, r)
+	if w.Code != http.StatusConflict || store.finalizeCalls != 0 {
+		t.Fatalf("after revocation: status %d, copies %d", w.Code, store.finalizeCalls)
 	}
 }

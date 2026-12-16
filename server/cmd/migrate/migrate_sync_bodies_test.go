@@ -11,8 +11,8 @@ import (
 )
 
 // TestRenumberedMigrationBodiesAreTheUpstreamBytes is the half of a renumber a
-// name check cannot see. A sync copies upstream's migration bytes and changes
-// only the numeric prefix, because the SQL body is what makes the migration mean
+// name check cannot see. A sync copies upstream's migration bytes and updates
+// numeric prefixes and cross-references, because the SQL body is what makes the migration mean
 // what upstream meant. A body that drifts here — an accidental edit, a rename
 // applied to the neighbouring file, a conflict resolution that pasted the other
 // side — gives a fresh install a schema an upgraded database never had.
@@ -103,6 +103,60 @@ var renumberedUpstreamBodySHA256 = map[string]string{
 	"780_member_search_access_user_idx":             "a4e612068816ab6471e0fbac8a83c2981efa81249fb307f60d9968626e291b3f",
 	"781_plugin_storage_user_scope_idx":             "459734346f857c4e17767bb99b49adeafe6dc055ff4a026ff1ed46f3c745a508",
 	"782_chat_pinned_agent_user_idx":                "e21d602f7d65c769409eb65277ab867ce441c1c56b0869cb5657df4cc61bafa0",
+	"783_comment_pinned_at":                         "67eded053922d734ff94c08939d2bacd6485ec698d5c28d03ef1a11d66271993",
+	"784_comment_issue_pinned_idx":                  "fa71ffca10353525e04d81432dd81529598e3fa4a4bedb5ca8e6cc79d4a91988",
+	"785_comment_pinned_at_validate":                "96d4445f3bda938aa115721a5f73034a2c32e5127f2313a482086726e7b74e89",
+	"786_doc_position":                              "deef2d22a31e0ce3808f8797257b9a421ec0aea046498549be675af9a5bc421c",
+	"787_project_folder_parent":                     "4609927e977f269b537c3fd403c0cff4e1621569af461c1ea9031eb695afc5e8",
+	"788_project_folder_parent_name_idx":            "317f791e2e4730d2ba4183b51acef6eabc473165dc62e9cf7dad647eb0120a72",
+	"789_project_folder_drop_workspace_name_idx":    "7f376850c89dd85e41d03ae737c6fc5fe860617644040b12f709e812278cad37",
+	"790_issue_notify_cursor":                       "8b2853cfe9b14dbe219f4b5202647fd4ebb2b0bb571910c23006332bf53aa389",
+	"791_issue_notify_cursor_pending_idx":           "036c9b27ba7cfc2d895a4ab0cc375279b653948f18e95ac2aa91615cb8dfaafc",
+	"792_issue_notify_cursor_workspace_idx":         "49af2422b5594ea823fcd832f30177b61cd43516a6e4c9924bf3b16f49ee1ad4",
+	"793_agent_task_queue_agent_active_index":       "d1f9f2ee7b4007460e0a3ff92cd29a68ea628cabd3ab3a73a4d0bbae3543b3c4",
+	"794_agent_task_queue_status_statistics":        "73d9e91b9f3e85e09ee14abb76002f7ff14925fff0390b24aa9a3671bad8f685",
+	"795_doc_visibility":                            "d4787cafe022a681f80f54657986fb8e6823917cf4079c177d050024aeda6347",
+	"796_doc_owner_idx":                             "faa56b302c28d0d1d54a1b3dbb5cebca877caf58f78934c4bd9cdb142a39c0a9",
+	"797_doc_folder_owner_idx":                      "9c9bf926f723dfefb5cb8a0c30af92325d818d8eaefaebf10cc52574943c0980",
+	"798_user_git_identity":                         "218594905f624d63d033983480b6da494963bb27078e8953f54e8cef51577675",
+	"799_personal_access_token_scopes":              "67302462d7ef48ff4bf0b9e5605e7ad4e5252b3054a38decd1532ff386bd851b",
+	"800_mcp_oauth_tables":                          "e51a75a1d662111d5786d8d14d325df70cd481043b05868fe754957ada598abc",
+	"801_mcp_oauth_token_hash_idx":                  "8d710edc50db2865567d6fed5d3483a42f20b99aafb2757f1119a92ef4339a46",
+	"802_mcp_oauth_token_grant_idx":                 "d58933329c26dc180843181fb2bb428bce88f5d6407b54c52e2deafcd1903816",
+	"803_mcp_oauth_grant_user_idx":                  "64c30edb7b47df551229cd3e153b792eeb55850bf5e2729996ee69b3f60f87f1",
+	"804_mcp_oauth_grant_workspace_idx":             "facc8e30e8ba0970baf3e0b28533896dd3d2d0eb2d5d4bb1585247f461e66401",
+	"805_mcp_oauth_token_workspace_idx":             "71f4b30d7f45a533a2aacb9f4acf2150429ecfdacd18ce5e5f950f5633dcdaf0",
+	"806_mcp_oauth_auth_code_expires_idx":           "bd5d377357163cd9eebf50a98499234c0e54a75eedbe36d942507a11ed1e7eeb",
+	"807_comment_actor_source":                      "906a655eedf355c3f8eace4fd774a503418ca2cd892f8be1c2b1f2f20469d629",
+	"808_mcp_call_log":                              "7c5d99418e253b0480bd9ba2720d34b52a6948222c77ce0c8760045e57bed115",
+	"809_mcp_call_log_ws_user_created_idx":          "2bfd319c339fd1923aa310c7d267aa8d96585614b52f6d0f08ec23f277a8c0a8",
+	"810_mcp_call_log_created_at_idx":               "8a744ea2efb5373e545c6f761c0c79994a8fa766929627dd3f9d44a32a1e250d",
+	"811_mcp_call_log_ws_created_idx":               "51445273cf272bdabdddb0d6457f6847fb71aab445891bd9d009ae48d9acca50",
+	"812_personal_access_token_workspace_idx":       "b55654107cd51c3278e39b5e492bed6a61f5f863f464468627e2e4f854e06aff",
+	"813_mcp_oauth_auth_code_workspace_idx":         "31a54def6bdd8650c4040ec0e6ba9ddbbad8a74a4f2fb9451d91e46a69ad923f",
+	"814_mcp_oauth_auth_code_user_idx":              "39d0edc0432e64e1ddcb977f36ba7ea60943d2224fc9ed5612a6dcda36f4c67d",
+	"815_mcp_oauth_token_user_idx":                  "5d3b2d415922b8b1885e2f7b06183f5e574dcaf4f4930a9d64f045e921d2820b",
+	"816_mcp_oauth_grant_user_id_idx":               "931a04117fcbe675fedfbba67d5ff4415726aba0bd5cdf98fe8ef2589995bd89",
+	"817_mcp_call_log_user_idx":                     "072745a87e16407ed0fb09d210d348b97c73bed1bb3546ae6525eb0db498569b",
+	"818_lark_app_connection":                       "89d5e725c67facc635530ec24697621f1ffeda35e7f4f3ba503b29d4dccd3e3c",
+	"819_lark_app_connection_owner_ws_idx":          "5b625a802a3de2613a67964c327242072880bab183a7ba7aec79064b8a2b1882",
+	"820_channel_chat_session_binding_chat_idx":     "4e08540bd4a56f97e1c73d13cbd1569210c1f527e2c7a8888398376ef1086f85",
+	"821_lark_app_connection_workspace_idx":         "977475436f1f286e1496832069662495eaf245ef4b53c09c72dd4fe8f50ba832",
+	"822_lark_app_connection_auth_version":          "32b9ca9ca93efa4d0260aa3b15149e17ff0e46f77a5313648993b63bb4846cb0",
+	"823_cli_login_code":                            "bf0c7fe1a18103240909df39a85c87fed5239a20b20cfc095026814eec155f49",
+	"824_issue_wakeup_pr_conflicts_index":           "73c0f4d244b47d698c69b412320051a7ebb6f90d9c7f89068efe550d0f716daa",
+	"825_task_usage_hourly_rollup_hour_range":       "caa48f030f075262631f408590bc6e3ded10a303e2ecb5e95bc6e220b3689543",
+	"826_github_pr_open_draft_idx":                  "7e4e9a5e47fdd2949a146c520437aee08f4f40354932b9b40caa32423f51a197",
+	"827_github_pr_check_run_incomplete_idx":        "6fc56b9e1780844de7d496261d733a2a1646d867676e13e7e7714c0b0e7e8672",
+	"828_agent_active_name_unique_idx":              "0ef32772e35c0bf4bf8dc97b3182a120e0085ca3d869e02e3bf9e54be8299548",
+	"829_agent_drop_name_unique_constraint":         "895a6589031fcc0428d3fc8961ddb17abb2fecf3ff80fbf680a9684bb0d1173d",
+	"830_agent_name_unique_rollback_idx":            "85bdeef51ca1571b4943cc68ae39214d335034be879b0da101e7efe3b9833ff3",
+	"831_cli_login_code_consumed_at":                "2def335810b1e32913cd65c3807875ae6e2d6cae109cd67c619e94b73fe14768",
+	"832_cli_login_code_challenge_idx":              "71e1bca887dc78a3db3f38093ef65c9e3a8d6a31f9b6b6ac1853a19e9c1b5c8f",
+	"833_cli_login_code_user_idx":                   "2416c45c72bb74379e5945130b38a4520df9e1aae2bf82745175ccc0e63e1661",
+	"834_cli_login_code_unredeemed_expires_idx":     "967b88ea4923e0d2e14202545f2d03c2e8747d3e329835b5936b46a22aa3e341",
+	"835_cli_login_code_consumed_idx":               "8990fe32ae89148953d73a64c87be5721872a614a1490e0eeb00bea4b1fbe679",
+	"836_activity_log_status_changed_idx":           "6630495768927fad53d1ace70c9ee4facc0739362e1c3c08233640c2555ce072",
 }
 
 func TestRenumberedMigrationBodiesAreTheUpstreamBytes(t *testing.T) {

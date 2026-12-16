@@ -130,7 +130,7 @@ node -e '
   // The distribution publishes no collab image, so the service keeps the
   // upstream one at the upstream version — never MULTICA_IMAGE_TAG, which names
   // a fork version upstream never published.
-  want("collab image", collab.image, "ghcr.io/multica-ai/multica-collab:v0.14.1");
+  want("collab image", collab.image, "ghcr.io/multica-ai/multica-collab:v0.16.1");
   want("backend FF_ISSUE_DESCRIPTION_LIVE", backend.FF_ISSUE_DESCRIPTION_LIVE, "true");
   if (collab.ports && collab.ports.length) throw new Error("collab must not publish a port; editors reach it through the backend");
 ' "$collab_config"

@@ -155,6 +155,38 @@ if [ "$expected_head" -ge 782 ]; then
   done
 fi
 
+if [ "$expected_head" -ge 836 ]; then
+  for table in mcp_oauth_client mcp_oauth_auth_code mcp_oauth_grant mcp_oauth_token mcp_call_log lark_app_connection cli_login_code; do
+    expect_eq "table $table exists" "$table" "$(q "SELECT to_regclass('$table')::text")"
+  done
+  for index in idx_activity_log_status_changed idx_cli_login_code_consumed \
+               idx_cli_login_code_unredeemed_expires idx_cli_login_code_user \
+               idx_cli_login_code_challenge agent_workspace_active_name_unique \
+               idx_github_pull_request_check_run_incomplete idx_github_pull_request_open_draft \
+               idx_issue_wakeup_pr_conflicts_issue idx_lark_app_connection_workspace \
+               idx_channel_chat_session_binding_chat uq_lark_app_connection_owner_ws \
+               idx_mcp_call_log_user idx_mcp_oauth_grant_user_id \
+               idx_mcp_oauth_token_user idx_mcp_oauth_auth_code_user \
+               idx_mcp_oauth_auth_code_workspace idx_personal_access_token_workspace \
+               idx_mcp_call_log_ws_created idx_mcp_call_log_created_at \
+               idx_mcp_call_log_ws_user_created idx_mcp_oauth_auth_code_expires \
+               idx_mcp_oauth_token_workspace idx_mcp_oauth_grant_workspace \
+               idx_mcp_oauth_grant_user idx_mcp_oauth_token_grant \
+               uq_mcp_oauth_token_hash doc_folder_owner_private_idx \
+               doc_owner_private_idx idx_agent_task_queue_agent_active \
+               idx_issue_notify_cursor_workspace_id idx_issue_notify_cursor_pending_since \
+               uq_project_folder_parent_name comment_issue_pinned_idx; do
+    check_index "$index"
+  done
+  expect_eq "only active agents reserve their names" "1" \
+    "$(q "SELECT count(*) FROM pg_index WHERE indexrelid = 'agent_workspace_active_name_unique'::regclass
+      AND indrelid = 'agent'::regclass AND indisunique AND pg_get_expr(indpred, indrelid) = '(archived_at IS NULL)'")"
+  expect_eq "table-wide name constraint removed" "0" \
+    "$(q "SELECT count(*) FROM pg_constraint WHERE conrelid = 'agent'::regclass AND conname = 'agent_workspace_name_unique'")"
+  expect_eq "pinned comment consistency validated" "1" \
+    "$(q "SELECT count(*) FROM pg_constraint WHERE conrelid = 'comment'::regclass AND conname = 'comment_pinned_consistency' AND convalidated")"
+fi
+
 step "Usage rollup: the REAL keys, not an approximation"
 
 # Two distinct keys matter here, and they are NOT the same width:

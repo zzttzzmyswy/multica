@@ -743,7 +743,7 @@ func (h *Handler) requireAttachmentAccessForRequest(w http.ResponseWriter, r *ht
 			"you no longer have access to this workspace")
 		return false
 	}
-	r = r.WithContext(middleware.SetMemberContext(r.Context(), workspaceID, member))
+	r = uploadAccessRequest(r, workspaceID, member)
 	// Project visibility covers issue-bound and comment-bound attachments,
 	// including one adopted into a private project after it was published. This
 	// is the same helper the attachment read routes use, so the two cannot
@@ -816,6 +816,13 @@ func (h *Handler) requireAttachmentAccessForRequest(w http.ResponseWriter, r *ht
 	return true
 }
 
+// uploadAccessRequest scopes permission reads to one validation. Publication
+// may have waited for a session lock since the previous visibility lookup.
+func uploadAccessRequest(r *http.Request, workspaceID string, member db.Member) *http.Request {
+	ctx := middleware.SetMemberContext(r.Context(), workspaceID, member)
+	return r.WithContext(context.WithValue(ctx, requestReadsKey{}, &requestReads{}))
+}
+
 // Recheck current access for every completion. Only a first publication
 // creates a binding, so a replay checks visibility without reapplying the
 // guest rules for new drafts and comment attachments.
@@ -836,7 +843,7 @@ func (h accessQueries) revalidateAttachmentUploadTarget(w http.ResponseWriter, r
 			"you no longer have access to this workspace")
 		return db.Member{}, false
 	}
-	r = r.WithContext(middleware.SetMemberContext(r.Context(), workspaceID, member))
+	r = uploadAccessRequest(r, workspaceID, member)
 	actorType, actorID := h.resolveActor(r, userID, workspaceID)
 	// The role read HERE is the authority for the guest rules, not the one from
 	// presign: a member demoted to guest must lose the member-only bindings, and
