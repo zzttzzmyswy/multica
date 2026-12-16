@@ -12,21 +12,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// TestTaskUsageHourlySquadMigrationsUpDownUp exercises migrations 735–742 and 755 in
-// both directions against an isolated schema seeded with the pre-735
+// TestTaskUsageHourlySquadMigrationsUpDownUp exercises migrations 739–746 and 759 in
+// both directions against an isolated schema seeded with the pre-739
 // task_usage_hourly schema, proving:
-//   - UP (735–742) creates the concurrent squad indexes, switches the rollup
+//   - UP (739–746) creates the concurrent squad indexes, switches the rollup
 //     pipeline, and drops the legacy 7-column unique constraints.
-//   - DOWN (742–735) merges split squad buckets back into squad_id = NULL,
+//   - DOWN (746–739) merges split squad buckets back into squad_id = NULL,
 //     rebuilds uq_task_usage_hourly_key and uq_task_usage_hourly_dirty_key
 //     CONCURRENTLY (registered in concurrentDownIndexCleanups), attaches them
 //     via ADD CONSTRAINT ... UNIQUE USING INDEX as UNIQUE NULLS NOT DISTINCT,
 //     and drops the squad indexes and columns cleanly.
-//   - Re-applying UP (735–742, 755) succeeds cleanly on the rolled-back schema.
+//   - Re-applying UP (739–746, 759) succeeds cleanly on the rolled-back schema.
 func TestTaskUsageHourlySquadMigrationsUpDownUp(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	pool, schema := newPre735TaskUsageSchema(ctx, t)
+	pool, schema := newPre739TaskUsageSchema(ctx, t)
 
 	versions := []string{
 		"739_task_usage_hourly_squad_col",
@@ -57,8 +57,8 @@ func TestTaskUsageHourlySquadMigrationsUpDownUp(t *testing.T) {
 		}
 	}
 
-	// 1a. UP through 739: legacy 7-column constraints must ALREADY be dropped
-	// atomically in 739 up (before 740/741 run) so there is zero intermediate
+	// 1a. UP through 743: legacy 7-column constraints must ALREADY be dropped
+	// atomically in 743 up (before 744/745 run) so there is zero intermediate
 	// window where 8-column ON CONFLICT statements collide with legacy constraints.
 	runDir("up", versions[:5])
 	assertIndexValidity(t, pool, schema, "uq_task_usage_hourly_squad_key_idx", true)
@@ -67,13 +67,13 @@ func TestTaskUsageHourlySquadMigrationsUpDownUp(t *testing.T) {
 	assertIndexExists(t, pool, schema, "uq_task_usage_hourly_key", false)
 	assertIndexExists(t, pool, schema, "uq_task_usage_hourly_dirty_key", false)
 
-	// 1b. UP remaining 740..742 (forward no-ops paired with concurrent down
-	// rebuilds) and 755.
+	// 1b. UP remaining 744..746 (forward no-ops paired with concurrent down
+	// rebuilds) and 759.
 	runDir("up", versions[5:])
 
 	// Insert two split squad rows + one standalone row sharing the same legacy
-	// 7-column key, plus a pending squad dirty row, to verify 742 down merges
-	// them cleanly before 741/740 down rebuild legacy unique indexes CONCURRENTLY.
+	// 7-column key, plus a pending squad dirty row, to verify 746 down merges
+	// them cleanly before 745/744 down rebuild legacy unique indexes CONCURRENTLY.
 	const (
 		wsID  = "00000000-0000-0000-0000-000000000001"
 		rtID  = "00000000-0000-0000-0000-000000000002"
@@ -101,7 +101,7 @@ func TestTaskUsageHourlySquadMigrationsUpDownUp(t *testing.T) {
 		t.Fatalf("seed squad dirty row: %v", err)
 	}
 
-	// 2. DOWN: 755, 742..735
+	// 2. DOWN: 759, 746..739
 	runDir("down", reversed)
 
 	// Split rows must have merged into one row totaling 3500 tokens & 4 tasks.
@@ -143,17 +143,17 @@ func TestTaskUsageHourlySquadMigrationsUpDownUp(t *testing.T) {
 	assertIndexExists(t, pool, schema, "uq_task_usage_hourly_dirty_squad_key_idx", false)
 	assertIndexExists(t, pool, schema, "idx_task_usage_hourly_workspace_squad_time", false)
 
-	// 3. Re-UP: 735..742 and 755 must succeed cleanly on the rolled-back schema.
+	// 3. Re-UP: 739..746 and 759 must succeed cleanly on the rolled-back schema.
 	runDir("up", versions)
 	assertIndexValidity(t, pool, schema, "uq_task_usage_hourly_squad_key_idx", true)
 	assertIndexValidity(t, pool, schema, "uq_task_usage_hourly_dirty_squad_key_idx", true)
 	assertIndexValidity(t, pool, schema, "idx_task_usage_hourly_workspace_squad_time", true)
 }
 
-// newPre735TaskUsageSchema creates an isolated schema holding the tables the
-// task_usage_hourly squad migrations read, in their pre-735 shape, and returns
+// newPre739TaskUsageSchema creates an isolated schema holding the tables the
+// task_usage_hourly squad migrations read, in their pre-739 shape, and returns
 // a pool whose search_path points at it.
-func newPre735TaskUsageSchema(ctx context.Context, t *testing.T) (*pgxpool.Pool, string) {
+func newPre739TaskUsageSchema(ctx context.Context, t *testing.T) (*pgxpool.Pool, string) {
 	t.Helper()
 	adminPool := openTestPool(t)
 	suffix := fmt.Sprintf("%d_%d", time.Now().UnixNano(), rand.Uint32())
@@ -247,7 +247,7 @@ func newPre735TaskUsageSchema(ctx context.Context, t *testing.T) (*pgxpool.Pool,
 		)`,
 	} {
 		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatalf("seed pre-735 schema: %v", err)
+			t.Fatalf("seed pre-739 schema: %v", err)
 		}
 	}
 	return pool, schema

@@ -354,7 +354,7 @@ func FetchReleaseByTag(tag string) (*GitHubRelease, error) {
 }
 
 func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+releaseAPIPath("tags/"+url.PathEscape(tag)), nil)
 	if err != nil {
 		return nil, err
@@ -428,7 +428,7 @@ func FetchLatestRelease() (*GitHubRelease, error) {
 // listReleases fetches one page of releases. The list endpoint includes
 // prereleases, which is the whole reason it is used instead of `latest`.
 func listReleases() ([]GitHubRelease, error) {
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: DefaultTransport()}
 	// per_page=100 is GitHub's maximum; the newest distribution build is always
 	// in the first page because releases are returned newest-first.
 	req, err := http.NewRequest(http.MethodGet, releaseAPIBaseURL()+releaseAPIPath("?per_page=100"), nil)
@@ -615,7 +615,7 @@ func updateDownloadTimeoutOrDefault(timeout time.Duration) time.Duration {
 // archive (single-digit MB). The checksum verification path requires buffered
 // bytes so streaming would just push the buffer into the caller anyway.
 func fetchURLBytes(url string, timeout time.Duration) ([]byte, error) {
-	client := &http.Client{Timeout: updateDownloadTimeoutOrDefault(timeout)}
+	client := &http.Client{Timeout: updateDownloadTimeoutOrDefault(timeout), Transport: DefaultTransport()}
 	resp, err := client.Get(url)
 	if err != nil {
 		return nil, err

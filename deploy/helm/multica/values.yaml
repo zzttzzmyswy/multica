@@ -23,7 +23,7 @@ images:
     # Chart.appVersion: the chart's appVersion is a fork version
     # (vX.Y.Z-myswy.N), and upstream never published a collab image under that
     # name. Set explicitly to deploy a different upstream build.
-    tag: "v0.14.1"
+    tag: "v0.16.1"
     pullPolicy: IfNotPresent
   postgres:
     repository: pgvector/pgvector
@@ -209,6 +209,8 @@ backend:
       registryUrl: ""
     # Managed multica-cloud connection. Empty keeps self-hosting independent.
     # Fleet, Billing, entitlement policy and strict seat capacity share it.
+    # When set, also add MULTICA_CLOUD_SERVICE_TOKEN (the same value as Cloud's
+    # service token) to existingSecret: Cloud rejects calls without it.
     cloud:
       url: ""
     googleClientId: ""

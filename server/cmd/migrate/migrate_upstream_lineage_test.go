@@ -282,6 +282,21 @@ func TestUnsupportedLedgersAreRefused(t *testing.T) {
 		wantErr string
 	}{
 		{
+			name:    "upstream comment at a frozen fork number",
+			seed:    []string{"779_comment_pinned_at"},
+			wantErr: "779_comment_pinned_at",
+		},
+		{
+			name:    "mixed fork and upstream rollback index",
+			seed:    []string{"782_chat_pinned_agent_user_idx", "826_agent_name_unique_rollback_idx"},
+			wantErr: "826_agent_name_unique_rollback_idx",
+		},
+		{
+			name:    "unknown stem above 836",
+			seed:    []string{"837_unknown"},
+			wantErr: "837_unknown",
+		},
+		{
 			name:    "unknown stem at a shipped number",
 			seed:    []string{"657_attachment_upload_session", "661_something_this_build_never_shipped"},
 			wantErr: "661_something_this_build_never_shipped",

@@ -250,13 +250,26 @@ func agyModelFixture(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !haveResult {
+		lazy := false
 		for _, tool := range request.Tools {
 			for _, fn := range tool.Functions {
+				lazy = lazy || fn.Name == "call_mcp_tool"
 				if strings.HasSuffix(fn.Name, "multica_stdio_probe") || strings.HasSuffix(fn.Name, "multica_http_probe") {
 					parts = append(parts, map[string]any{"functionCall": map[string]any{
 						"name": fn.Name, "args": map[string]string{"value": "test", "toolSummary": "Check Multica MCP fixture"},
 					}})
 				}
+			}
+		}
+		// agy 1.5.32 exposes a dispatcher instead of individual declarations.
+		// Exercise the same servers and require both real tool responses.
+		if lazy && len(parts) == 0 {
+			for _, server := range []string{"multica_stdio", "multica_http"} {
+				parts = append(parts, map[string]any{"functionCall": map[string]any{
+					"name": "call_mcp_tool", "args": map[string]any{
+						"ServerName": server, "ToolName": server + "_probe", "Arguments": map[string]string{"value": "test"},
+					},
+				}})
 			}
 		}
 	}

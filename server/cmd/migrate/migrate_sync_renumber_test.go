@@ -32,11 +32,11 @@ const (
 	firstShiftedUpstreamNumber = 657
 	// latestUpstreamNumber is the highest upstream number in the block this
 	// build ships; every block since 657 has the same shift.
-	latestUpstreamNumber = 778
+	latestUpstreamNumber = 832
 	// latestUpstreamShift is the offset applied to that block.
 	latestUpstreamShift = 4
 	// latestForkHead is the highest version this build ships.
-	latestForkHead = 782
+	latestForkHead = 836
 )
 
 // migrationStems returns every shipped migration stem keyed by numeric prefix,
@@ -75,8 +75,8 @@ func migrationStems(t *testing.T) map[int]string {
 // there; here it fails.
 //
 // Every distinct number from 657 to the head is a renumbered upstream migration
-// (657-660 are the upload feature's own, 661-700 the first sync, 701-759 this
-// one), so every one of them must be listed: only a listed entry lets the
+// (657-660 are the upload feature's own, 661-700 the first sync, 701-836 later
+// syncs), so every one of them must be listed: only a listed entry lets the
 // preflight explain a foreign ledger instead of refusing it generically.
 func TestEveryRenumberedUpstreamMigrationHasALineageEntry(t *testing.T) {
 	t.Parallel()
@@ -98,7 +98,7 @@ func TestEveryRenumberedUpstreamMigrationHasALineageEntry(t *testing.T) {
 	}
 
 	// The range stops at the last number the upstream line also fills. Above it
-	// (779-782 here) this build ships files upstream never published, so a
+	// (833-836 here) this build ships files upstream never published, so a
 	// foreign ledger cannot hold that number at all and no explanation exists to
 	// give.
 	for number := firstShiftedUpstreamNumber; number <= latestUpstreamNumber; number++ {
@@ -217,6 +217,60 @@ func TestLatestUpstreamBlockSuffixesMatchTheFrozenList(t *testing.T) {
 		780: "member_search_access_user_idx",
 		781: "plugin_storage_user_scope_idx",
 		782: "chat_pinned_agent_user_idx",
+		783: "comment_pinned_at",
+		784: "comment_issue_pinned_idx",
+		785: "comment_pinned_at_validate",
+		786: "doc_position",
+		787: "project_folder_parent",
+		788: "project_folder_parent_name_idx",
+		789: "project_folder_drop_workspace_name_idx",
+		790: "issue_notify_cursor",
+		791: "issue_notify_cursor_pending_idx",
+		792: "issue_notify_cursor_workspace_idx",
+		793: "agent_task_queue_agent_active_index",
+		794: "agent_task_queue_status_statistics",
+		795: "doc_visibility",
+		796: "doc_owner_idx",
+		797: "doc_folder_owner_idx",
+		798: "user_git_identity",
+		799: "personal_access_token_scopes",
+		800: "mcp_oauth_tables",
+		801: "mcp_oauth_token_hash_idx",
+		802: "mcp_oauth_token_grant_idx",
+		803: "mcp_oauth_grant_user_idx",
+		804: "mcp_oauth_grant_workspace_idx",
+		805: "mcp_oauth_token_workspace_idx",
+		806: "mcp_oauth_auth_code_expires_idx",
+		807: "comment_actor_source",
+		808: "mcp_call_log",
+		809: "mcp_call_log_ws_user_created_idx",
+		810: "mcp_call_log_created_at_idx",
+		811: "mcp_call_log_ws_created_idx",
+		812: "personal_access_token_workspace_idx",
+		813: "mcp_oauth_auth_code_workspace_idx",
+		814: "mcp_oauth_auth_code_user_idx",
+		815: "mcp_oauth_token_user_idx",
+		816: "mcp_oauth_grant_user_id_idx",
+		817: "mcp_call_log_user_idx",
+		818: "lark_app_connection",
+		819: "lark_app_connection_owner_ws_idx",
+		820: "channel_chat_session_binding_chat_idx",
+		821: "lark_app_connection_workspace_idx",
+		822: "lark_app_connection_auth_version",
+		823: "cli_login_code",
+		824: "issue_wakeup_pr_conflicts_index",
+		825: "task_usage_hourly_rollup_hour_range",
+		826: "github_pr_open_draft_idx",
+		827: "github_pr_check_run_incomplete_idx",
+		828: "agent_active_name_unique_idx",
+		829: "agent_drop_name_unique_constraint",
+		830: "agent_name_unique_rollback_idx",
+		831: "cli_login_code_consumed_at",
+		832: "cli_login_code_challenge_idx",
+		833: "cli_login_code_user_idx",
+		834: "cli_login_code_unredeemed_expires_idx",
+		835: "cli_login_code_consumed_idx",
+		836: "activity_log_status_changed_idx",
 	}
 	numbers := make([]int, 0, len(want))
 	for number := range want {

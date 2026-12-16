@@ -60,6 +60,7 @@ func TestAntigravityRealACPCancelCleanup(t *testing.T) {
 	time.AfterFunc(3*time.Second, cancel)
 
 	opts := agent.ExecOptions{
+		Model:     os.Getenv("MULTICA_ANTIGRAVITY_MODEL"),
 		Cwd:       t.TempDir(),
 		Timeout:   2 * time.Minute,
 		McpConfig: json.RawMessage(`{"mcpServers":{}}`),
@@ -180,6 +181,7 @@ for line in sys.stdin:
 	}()
 
 	opts := agent.ExecOptions{
+		Model:     os.Getenv("MULTICA_ANTIGRAVITY_MODEL"),
 		Cwd:       t.TempDir(),
 		Timeout:   2 * time.Minute,
 		McpConfig: mcpConfig,
@@ -198,6 +200,10 @@ for line in sys.stdin:
 	}
 	if survivors := findTaggedProcs(tag); len(survivors) > 0 {
 		t.Fatalf("lingering processes after cancel with tag %s: %v", tag, survivors)
+	}
+
+	if procs := strings.Join(activeBeforeCancel, " "); !strings.Contains(procs, "dummy_mcp.py") || !strings.Contains(procs, `cmd="sleep 45"`) {
+		t.Fatal("MCP and sleep processes were not both observed")
 	}
 
 	// Follow-up task must start and complete cleanly.
@@ -253,6 +259,7 @@ func TestAntigravityRealPrintCancelWithActiveSubprocess(t *testing.T) {
 	}()
 
 	opts := agent.ExecOptions{
+		Model:   os.Getenv("MULTICA_ANTIGRAVITY_MODEL"),
 		Cwd:     t.TempDir(),
 		Timeout: 2 * time.Minute,
 	}
@@ -267,6 +274,9 @@ func TestAntigravityRealPrintCancelWithActiveSubprocess(t *testing.T) {
 	}
 	if result.Status != "cancelled" {
 		t.Fatalf("expected status=cancelled, got %+v", result)
+	}
+	if !strings.Contains(strings.Join(activeBeforeCancel, " "), `cmd="sleep 45"`) {
+		t.Fatal("sleep process was never observed")
 	}
 	if survivors := findTaggedProcs(tag); len(survivors) > 0 {
 		t.Fatalf("lingering processes after agy -p cancel with tag %s: %v", tag, survivors)
