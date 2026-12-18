@@ -8,7 +8,7 @@ package agent
 // set in step with packages/core/agents/mcp-support.ts, which hides the MCP tab
 // for the rest.
 var managedMcpSupport = map[string]bool{
-	"antigravity": true, // Managed sets use agy acp --stdio.
+	"antigravity": true, // from agy 1.5.31, see LoadsManagedMcp
 	"claude":      true,
 	"codearts":    true,
 	"codebuddy":   true,
@@ -49,9 +49,12 @@ var managedMcpSupport = map[string]bool{
 // The daemon asks before it adds MCP servers of its own to a run (the
 // Connected Apps gateway, per-app servers, plugin-hook tools). A runtime that
 // cannot load them either refuses to start (droid, amp, OpenCode 2.x on the
-// run transport) or drops them while the brief still points the agent at their
-// tools. An unknown agent type reports false.
+// run transport, agy before 1.5.31) or drops them while the brief still points
+// the agent at their tools. An unknown agent type reports false.
 func LoadsManagedMcp(agentType string, cfg Config, opts ExecOptions) bool {
+	if agentType == "antigravity" {
+		return antigravitySupportsManagedMcp(cfg)
+	}
 	if agentType == "opencode" && opencodeUsesV2Contract(cfg) {
 		// 2.x takes MCP servers only over ACP; the run transport refuses
 		// them (ErrOpenCodeV2MCPUnsupported).

@@ -157,6 +157,26 @@ var renumberedUpstreamBodySHA256 = map[string]string{
 	"834_cli_login_code_unredeemed_expires_idx":     "967b88ea4923e0d2e14202545f2d03c2e8747d3e329835b5936b46a22aa3e341",
 	"835_cli_login_code_consumed_idx":               "8990fe32ae89148953d73a64c87be5721872a614a1490e0eeb00bea4b1fbe679",
 	"836_activity_log_status_changed_idx":           "6630495768927fad53d1ace70c9ee4facc0739362e1c3c08233640c2555ce072",
+
+	"837_task_supplement_capability_issue_idx":            "e6c79e45824b3dc99aa540260fb934d50509a245e78e89ec93360b7809fc3449",
+	"838_task_supplement_issue_idx":                       "6ff1f150d8911398c848040f9f57c9ec9ddb564959ee66adc7704fd20cdc405b",
+	"839_issue_unread_issue_idx":                          "0bdb508910435664aad6becd69e495db246b5e1a37a407b9ba3275f1af3e4d2d",
+	"840_issue_child_event_child_idx":                     "c5394f4c7cae7a2639f460be26d8cc2316f277d3e3286c5ffc6275b4f6dc10e7",
+	"841_issue_child_event_parent_idx":                    "e5a24b1aef921b38d82f10c168c6f5a653ae4bfdb9bd1894029211f250c585b8",
+	"842_task_usage_task_covering_idx":                    "4439a6e26a053f8d3b13ed4007be5c252a738d2188d738d4bfe9b28c337d161d",
+	"843_comment_agent_question":                          "9322a2a8dec730689bdc382cf6852d9907f12b5305bd5fbb839e7869f31ce563",
+	"844_comment_delegated_failure_unsettled_task_idx":    "3f85ee5089b68b2e8ed7f9cdca6ede5172bc81c05dd5ce917013c5552b5bd722",
+	"845_skill_visibility":                                "4bad660f36a24972c4f0d4793254a38d51d96f2b5a4745e8d815e6922b7b473d",
+	"846_issue_status_parks_agent":                        "5037b4c40a3edd21a460ad6c1da6fa2ffbbe565c62012bbc6eae84b4fa93c3e8",
+	"851_autopilot_run_triggered_at_idx":                  "9146d204a3b07e11c5c14a2e51b4d2366d9a2efc2701570f0c193a4edcc7535d",
+	"852_comment_delivery_obligation":                     "6bc51f83ca693e081cc37d7f1f2394125580e85c298b1a8029b1e2f34e3244d5",
+	"853_comment_delivery_obligation_unique_idx":          "524903014bb3960e5023f6e4bee13e4b86c845e5e87d9c384c0980f2cf86874e",
+	"854_comment_delivery_obligation_due_idx":             "88acc04621fbd3a3b3b14a29a661e4ba96c0b479aac7bfd11f402e6324ee6953",
+	"855_runtime_rate_limit_workspace_idx":                "f14dec909fd807fb92869b711de368174cd1b0ea96973293428faad3cb729f77",
+	"856_autopilot_schedule_changed_at":                   "4a644d91a5c03b5bfab353b29a95c6b6959ae4f4746b94dd19f3d12b844cab6e",
+	"857_issue_status_parks_agent_nullable":               "2296c407177d23455a134df8e8512ee443c1537c1fdc1184f202266239df07f5",
+	"860_comment_delivery_obligation_workspace_issue_idx": "497f6ed396928d7d049da4176f2753620f7dadd6b7c23d8f7f169b4f18615a98",
+	"861_comment_delivery_obligation_agent_idx":           "4967e3101d837c60105648ac3cc914825ccceb17f58d634139cbf8da3aa2b8f6",
 }
 
 func TestRenumberedMigrationBodiesAreTheUpstreamBytes(t *testing.T) {

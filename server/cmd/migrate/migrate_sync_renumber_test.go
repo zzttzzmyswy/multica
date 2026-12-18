@@ -32,11 +32,11 @@ const (
 	firstShiftedUpstreamNumber = 657
 	// latestUpstreamNumber is the highest upstream number in the block this
 	// build ships; every block since 657 has the same shift.
-	latestUpstreamNumber = 832
+	latestUpstreamNumber = 857
 	// latestUpstreamShift is the offset applied to that block.
 	latestUpstreamShift = 4
 	// latestForkHead is the highest version this build ships.
-	latestForkHead = 836
+	latestForkHead = 861
 )
 
 // migrationStems returns every shipped migration stem keyed by numeric prefix,
@@ -69,52 +69,28 @@ func migrationStems(t *testing.T) map[int]string {
 	return stems
 }
 
-// TestEveryRenumberedUpstreamMigrationHasALineageEntry checks the lineage map
-// from the shipped tree instead of from the map itself. TestLineageTablesMatch
-// TheShippedTree starts at the map, so a shifted migration it forgot passes
-// there; here it fails.
-//
-// Every distinct number from 657 to the head is a renumbered upstream migration
-// (657-660 are the upload feature's own, 661-700 the first sync, 701-836 later
-// syncs), so every one of them must be listed: only a listed entry lets the
-// preflight explain a foreign ledger instead of refusing it generically.
+func upstreamGap(n int) bool {
+	return n >= 843 && n <= 846 || n >= 854 && n <= 855
+}
+
 func TestEveryRenumberedUpstreamMigrationHasALineageEntry(t *testing.T) {
 	t.Parallel()
-
 	stems := migrationStems(t)
-	// The map is keyed by the UPSTREAM filename, because that is what a foreign
-	// ledger contains; the value is this build's version at the same number.
-	listed := make(map[string]bool, len(upstreamLineageVersions))
-	for upstream, fork := range upstreamLineageVersions {
-		listed[fork] = true
-		number, err := leadingMigrationNumber(fork)
-		if err != nil {
-			t.Errorf("upstreamLineageVersions value %q: %v", fork, err)
+	for n := firstShiftedUpstreamNumber; n <= latestUpstreamNumber; n++ {
+		if upstreamGap(n) {
 			continue
 		}
-		if number > latestForkHead {
-			t.Errorf("upstreamLineageVersions maps %q to %q, above this build's head %d", upstream, fork, latestForkHead)
-		}
-	}
-
-	// The range stops at the last number the upstream line also fills. Above it
-	// (833-836 here) this build ships files upstream never published, so a
-	// foreign ledger cannot hold that number at all and no explanation exists to
-	// give.
-	for number := firstShiftedUpstreamNumber; number <= latestUpstreamNumber; number++ {
-		stem, ok := stems[number]
+		shifted := stems[n+latestUpstreamShift]
+		_, suffix, ok := strings.Cut(shifted, "_")
 		if !ok {
-			t.Errorf("no migration ships at %d, but the renumbered range is contiguous through %d", number, latestUpstreamNumber)
+			t.Errorf("missing shifted migration for upstream %d", n)
 			continue
 		}
-		if !listed[stem] {
-			t.Errorf("%s has no upstreamLineageVersions entry; an operator whose schema_migrations came from the upstream line would get a generic refusal instead of the explanation", stem)
+		upstream := fmt.Sprintf("%d_%s", n, suffix)
+		// A foreign version still needs a named refusal if its slot is empty here.
+		if fork, found := upstreamLineageVersions[upstream]; !found || fork != stems[n] {
+			t.Errorf("lineage for %s = %q (present=%t), want %q", upstream, fork, found, stems[n])
 		}
-	}
-	// And the head itself must be reachable, so a truncated block fails here
-	// rather than silently shrinking the range above.
-	if _, ok := stems[latestForkHead]; !ok {
-		t.Errorf("no migration ships at the head %d", latestForkHead)
 	}
 }
 
@@ -271,6 +247,25 @@ func TestLatestUpstreamBlockSuffixesMatchTheFrozenList(t *testing.T) {
 		834: "cli_login_code_unredeemed_expires_idx",
 		835: "cli_login_code_consumed_idx",
 		836: "activity_log_status_changed_idx",
+		837: "task_supplement_capability_issue_idx",
+		838: "task_supplement_issue_idx",
+		839: "issue_unread_issue_idx",
+		840: "issue_child_event_child_idx",
+		841: "issue_child_event_parent_idx",
+		842: "task_usage_task_covering_idx",
+		843: "comment_agent_question",
+		844: "comment_delegated_failure_unsettled_task_idx",
+		845: "skill_visibility",
+		846: "issue_status_parks_agent",
+		851: "autopilot_run_triggered_at_idx",
+		852: "comment_delivery_obligation",
+		853: "comment_delivery_obligation_unique_idx",
+		854: "comment_delivery_obligation_due_idx",
+		855: "runtime_rate_limit_workspace_idx",
+		856: "autopilot_schedule_changed_at",
+		857: "issue_status_parks_agent_nullable",
+		860: "comment_delivery_obligation_workspace_issue_idx",
+		861: "comment_delivery_obligation_agent_idx",
 	}
 	numbers := make([]int, 0, len(want))
 	for number := range want {
@@ -335,6 +330,12 @@ func TestRenumberedMigrationsHaveMatchingDirections(t *testing.T) {
 		paths, err := filepath.Glob(filepath.Join(dir, fmt.Sprintf("%03d_*.sql", number)))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if upstreamGap(number - latestUpstreamShift) {
+			if len(paths) != 0 {
+				t.Errorf("reserved gap %d contains %v", number, paths)
+			}
+			continue
 		}
 		var up, down int
 		for _, path := range paths {

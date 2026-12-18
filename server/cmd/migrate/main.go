@@ -142,6 +142,19 @@ var pgBigmOperatorClass = extensionOperatorClass{
 // they are still pending: a fresh self-hosted install, which is exactly where an
 // interrupted build would otherwise leave a permanently unusable index.
 var concurrentIndexCleanups = map[string]string{
+	"861_comment_delivery_obligation_agent_idx":                 "idx_comment_delivery_obligation_agent",
+	"860_comment_delivery_obligation_workspace_issue_idx":       "idx_comment_delivery_obligation_workspace_issue",
+	"855_runtime_rate_limit_workspace_idx":                      "idx_runtime_rate_limit_workspace_id",
+	"854_comment_delivery_obligation_due_idx":                   "idx_comment_delivery_obligation_due",
+	"853_comment_delivery_obligation_unique_idx":                "uq_comment_delivery_obligation_target",
+	"851_autopilot_run_triggered_at_idx":                        "idx_autopilot_run_triggered_at",
+	"844_comment_delegated_failure_unsettled_task_idx":          "idx_comment_delegated_failure_unsettled_task",
+	"842_task_usage_task_covering_idx":                          "idx_task_usage_task_covering",
+	"841_issue_child_event_parent_idx":                          "idx_issue_child_event_parent",
+	"840_issue_child_event_child_idx":                           "idx_issue_child_event_child",
+	"839_issue_unread_issue_idx":                                "idx_issue_unread_issue",
+	"838_task_supplement_issue_idx":                             "idx_task_supplement_issue",
+	"837_task_supplement_capability_issue_idx":                  "idx_task_supplement_capability_issue",
 	"836_activity_log_status_changed_idx":                       "idx_activity_log_status_changed",
 	"835_cli_login_code_consumed_idx":                           "idx_cli_login_code_consumed",
 	"834_cli_login_code_unredeemed_expires_idx":                 "idx_cli_login_code_unredeemed_expires",
@@ -568,14 +581,35 @@ type rowQuerier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-// upstreamLineageVersions names, for each number this distribution reuses, the
+// upstreamLineageVersions names, for each shifted upstream migration, the
 // filename the upstream line records there. The fork released its upload feature
 // as 657-660 and has shifted every later upstream block up by four, so this
-// covers upstream 657-832. It is
+// covers upstream 657-857 except gaps 843-846 and 854-855. An empty value
+// means the fork has no file at that upstream number. The map is
 // used only to explain the refusal: detection itself is the allowlist in
 // ledgerLineage.check, so a foreign ledger is caught even when its version is not
 // listed here.
 var upstreamLineageVersions = map[string]string{
+	"833_task_supplement_capability_issue_idx":            "833_cli_login_code_user_idx",
+	"834_task_supplement_issue_idx":                       "834_cli_login_code_unredeemed_expires_idx",
+	"835_issue_unread_issue_idx":                          "835_cli_login_code_consumed_idx",
+	"836_issue_child_event_child_idx":                     "836_activity_log_status_changed_idx",
+	"837_issue_child_event_parent_idx":                    "837_task_supplement_capability_issue_idx",
+	"838_task_usage_task_covering_idx":                    "838_task_supplement_issue_idx",
+	"839_comment_agent_question":                          "839_issue_unread_issue_idx",
+	"840_comment_delegated_failure_unsettled_task_idx":    "840_issue_child_event_child_idx",
+	"841_skill_visibility":                                "841_issue_child_event_parent_idx",
+	"842_issue_status_parks_agent":                        "842_task_usage_task_covering_idx",
+	"847_autopilot_run_triggered_at_idx":                  "",
+	"848_comment_delivery_obligation":                     "",
+	"849_comment_delivery_obligation_unique_idx":          "",
+	"850_comment_delivery_obligation_due_idx":             "",
+	"851_runtime_rate_limit_workspace_idx":                "851_autopilot_run_triggered_at_idx",
+	"852_autopilot_schedule_changed_at":                   "852_comment_delivery_obligation",
+	"853_issue_status_parks_agent_nullable":               "853_comment_delivery_obligation_unique_idx",
+	"856_comment_delivery_obligation_workspace_issue_idx": "856_autopilot_schedule_changed_at",
+	"857_comment_delivery_obligation_agent_idx":           "857_issue_status_parks_agent_nullable",
+
 	"779_comment_pinned_at":                      "779_notification_preference_user_idx",
 	"780_comment_issue_pinned_idx":               "780_member_search_access_user_idx",
 	"781_comment_pinned_at_validate":             "781_plugin_storage_user_scope_idx",
@@ -944,7 +978,7 @@ func (l *ledgerLineage) check(ctx context.Context, q ledgerQuerier, table string
 	}
 	if len(foreign) > 0 {
 		sort.Strings(foreign)
-		return fmt.Errorf("refusing to migrate a database whose schema_migrations was written by the upstream migration line, not this distribution: %s; this build numbers those same files 661_inbox_item_snoozed_until..836_activity_log_status_changed_idx (+4) and keeps its own upload feature at 657-660, so upgrading in place would apply different DDL under the same versions. Restore a backup taken from this distribution, or rebuild the database from scratch",
+		return fmt.Errorf("refusing to migrate a database whose schema_migrations was written by the upstream migration line, not this distribution: %s; this build numbers those same files 661_inbox_item_snoozed_until..861_comment_delivery_obligation_agent_idx (+4) and keeps its own upload feature at 657-660, so upgrading in place would apply different DDL under the same versions. Restore a backup taken from this distribution, or rebuild the database from scratch",
 			strings.Join(foreign, ", "))
 	}
 	sort.Strings(unknown)

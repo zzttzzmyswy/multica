@@ -110,7 +110,7 @@ collab_all="$(helm template multica "$CHART_DIR" --set collab.enabled=true)"
 require_rendered_value "$collab_all" 'name: multica-collab'
 # The collab image is the one image this distribution does not publish, so it
 # must render the pinned UPSTREAM version, never the chart's fork appVersion.
-require_rendered_value "$collab_all" 'image: "ghcr.io/multica-ai/multica-collab:v0.16.1"'
+require_rendered_value "$collab_all" 'image: "ghcr.io/multica-ai/multica-collab:v0.17.0"'
 reject_rendered_value "$collab_all" 'multica-collab:'"$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' "$CHART_DIR/Chart.yaml")"
 # Collab calls the backend back on a port of its own, which no Ingress routes
 # to, and only a NetworkPolicy asked for keeps other pods off it.

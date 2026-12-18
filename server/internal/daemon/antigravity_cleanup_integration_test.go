@@ -39,10 +39,10 @@ func requireRealAgy(t *testing.T) (executable, home string) {
 	return executable, home
 }
 
-func TestAntigravityRealACPCancelCleanup(t *testing.T) {
+func TestAntigravityRealManagedCancelCleanup(t *testing.T) {
 	executable, origHome := requireRealAgy(t)
 
-	tag := fmt.Sprintf("real_acp_cancel_%d_%d", os.Getpid(), time.Now().UnixNano())
+	tag := fmt.Sprintf("real_managed_cancel_%d_%d", os.Getpid(), time.Now().UnixNano())
 	backend, err := agent.New("antigravity", agent.Config{
 		ExecutablePath: executable,
 		Logger:         slog.Default(),
@@ -66,7 +66,7 @@ func TestAntigravityRealACPCancelCleanup(t *testing.T) {
 		McpConfig: json.RawMessage(`{"mcpServers":{}}`),
 	}
 	start := time.Now()
-	result, _, err := d.executeAndDrain(ctx, backend, "Think deeply about prime numbers and write a 1000-word essay.", opts, slog.Default(), "real-acp-cancel", "", new(atomic.Int32))
+	result, _, err := d.executeAndDrain(ctx, backend, "Think deeply about prime numbers and write a 1000-word essay.", opts, slog.Default(), "real-managed-cancel", "", new(atomic.Int32))
 	elapsed := time.Since(start)
 	t.Logf("scenario 1 cancel result after %s: status=%q err=%q runErr=%v", elapsed.Round(time.Millisecond), result.Status, result.Error, err)
 	if err != nil {
@@ -80,7 +80,7 @@ func TestAntigravityRealACPCancelCleanup(t *testing.T) {
 	}
 
 	// Verify a follow-up task starts and completes cleanly with no lingering processes.
-	followRes, _, err := d.executeAndDrain(context.Background(), backend, "Reply with exactly: FOLLOWUP_OK", opts, slog.Default(), "real-acp-followup", "", new(atomic.Int32))
+	followRes, _, err := d.executeAndDrain(context.Background(), backend, "Reply with exactly: FOLLOWUP_OK", opts, slog.Default(), "real-managed-followup", "", new(atomic.Int32))
 	if err != nil {
 		t.Fatalf("follow-up error: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestAntigravityRealACPCancelCleanup(t *testing.T) {
 	}
 }
 
-func TestAntigravityRealACPCancelWithActiveSubprocesses(t *testing.T) {
+func TestAntigravityRealManagedCancelWithActiveSubprocesses(t *testing.T) {
 	executable, origHome := requireRealAgy(t)
 
 	// Create a dummy stdio MCP server script that responds to initialize/tools/list.
@@ -111,6 +111,8 @@ for line in sys.stdin:
         continue
     rid = req.get("id")
     method = req.get("method")
+    if rid is None:
+        continue
     if method == "initialize":
         resp = {"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":"2024-11-05","capabilities":{"tools":{}},"serverInfo":{"name":"dummy","version":"1.0"}}}
         sys.stdout.write(json.dumps(resp) + "\n")
@@ -119,12 +121,16 @@ for line in sys.stdin:
         resp = {"jsonrpc":"2.0","id":rid,"result":{"tools":[]}}
         sys.stdout.write(json.dumps(resp) + "\n")
         sys.stdout.flush()
+    else:
+        # Print mode probes server/discover before initialize. Never leave
+        # an unknown JSON-RPC request waiting for a response.
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"Method not found"}}),flush=True)
 `
 	if err := os.WriteFile(mcpScript, []byte(mcpCode), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	tag := fmt.Sprintf("real_acp_subproc_%d_%d", os.Getpid(), time.Now().UnixNano())
+	tag := fmt.Sprintf("real_managed_subproc_%d_%d", os.Getpid(), time.Now().UnixNano())
 	backend, err := agent.New("antigravity", agent.Config{
 		ExecutablePath: executable,
 		Logger:         slog.Default(),
@@ -187,7 +193,7 @@ for line in sys.stdin:
 		McpConfig: mcpConfig,
 	}
 	start := time.Now()
-	result, _, err := d.executeAndDrain(ctx, backend, "Run this exact shell command now using your run_command tool: sleep 45", opts, slog.Default(), "real-acp-subproc", "", new(atomic.Int32))
+	result, _, err := d.executeAndDrain(ctx, backend, "Run this exact shell command now using your run_command tool: sleep 45", opts, slog.Default(), "real-managed-subproc", "", new(atomic.Int32))
 	elapsed := time.Since(start)
 	activeBeforeCancel := <-observedSubproc
 	t.Logf("scenario 2 observed before cancel (%d procs): %v", len(activeBeforeCancel), activeBeforeCancel)
@@ -207,7 +213,7 @@ for line in sys.stdin:
 	}
 
 	// Follow-up task must start and complete cleanly.
-	followRes, _, err := d.executeAndDrain(context.Background(), backend, "Reply with exactly: FOLLOWUP_OK", opts, slog.Default(), "real-acp-subproc-followup", "", new(atomic.Int32))
+	followRes, _, err := d.executeAndDrain(context.Background(), backend, "Reply with exactly: FOLLOWUP_OK", opts, slog.Default(), "real-managed-subproc-followup", "", new(atomic.Int32))
 	if err != nil {
 		t.Fatalf("follow-up error: %v", err)
 	}

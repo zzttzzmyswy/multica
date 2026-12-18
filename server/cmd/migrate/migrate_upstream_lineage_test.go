@@ -292,9 +292,9 @@ func TestUnsupportedLedgersAreRefused(t *testing.T) {
 			wantErr: "826_agent_name_unique_rollback_idx",
 		},
 		{
-			name:    "unknown stem above 836",
-			seed:    []string{"837_unknown"},
-			wantErr: "837_unknown",
+			name:    "unknown stem above 861",
+			seed:    []string{"862_unknown"},
+			wantErr: "862_unknown",
 		},
 		{
 			name:    "unknown stem at a shipped number",
@@ -463,14 +463,13 @@ func TestInterruptedRunResumes(t *testing.T) {
 }
 
 // The explanatory upstream map and the alias table are part of the contract: the
-// map must describe real number collisions, and every alias must name a version
+// map must describe shifted upstream versions, and every alias must name a version
 // this build actually ships at a different number.
 //
 // The count is deliberately NOT pinned to a constant. Each upstream sync adds
 // exactly the migrations it renumbers, and a hardcoded total turns every future
 // sync into a test edit that says nothing about the property being checked. What
-// matters is the shape: every entry is a real collision (same number, different
-// file) whose upstream name is absent from this build and whose shifted
+// matters is the shape: each upstream name is absent from this build and its shifted
 // successor is present. TestEveryRenumberedUpstreamMigrationHasALineageEntry
 // covers the other direction — no shifted migration may go unlisted.
 func TestLineageTablesMatchTheShippedTree(t *testing.T) {
@@ -490,21 +489,24 @@ func TestLineageTablesMatchTheShippedTree(t *testing.T) {
 			t.Errorf("upstream version %q has no numeric prefix: %v", upstream, err)
 			continue
 		}
-		forkNumber, err := leadingMigrationNumber(fork)
-		if err != nil {
-			t.Errorf("fork version %q has no numeric prefix: %v", fork, err)
-			continue
+		if upstreamNumber < firstShiftedUpstreamNumber || upstreamNumber > latestUpstreamNumber || upstreamGap(upstreamNumber) {
+			t.Errorf("unexpected upstream migration %q", upstream)
 		}
-		if forkNumber != upstreamNumber {
-			t.Errorf("%s and %s must share a number to be a collision, got %d and %d",
-				upstream, fork, upstreamNumber, forkNumber)
+		if upstreamGap(upstreamNumber - latestUpstreamShift) {
+			if fork != "" {
+				t.Errorf("expected an empty fork slot for %s, got %s", upstream, fork)
+			}
+		} else {
+			if !strings.HasPrefix(fork, fmt.Sprintf("%d_", upstreamNumber)) {
+				t.Errorf("wrong collision %q for %q", fork, upstream)
+			}
+			realMigrationFiles(t, []string{fork}, "up")
 		}
-		realMigrationFiles(t, []string{fork}, "up")
 		// The upstream name is the one THIS BUILD DOES NOT HAVE. Without this
 		// the entry could silently become an alias for a shipped version and
 		// the refusal would no longer explain a real foreign ledger.
 		if shipped[upstream] {
-			t.Errorf("upstream version %q is also shipped by this build; it is not a collision", upstream)
+			t.Errorf("upstream version %q is also shipped by this build; it is not a foreign version", upstream)
 		}
 		// The upstream change itself must live on in this build, shifted by four.
 		_, suffix, _ := strings.Cut(upstream, "_")
@@ -554,4 +556,24 @@ func leadingMigrationNumber(version string) (int, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+func TestUpstreamVersionsInForkGapsRefusedBeforeWriting(t *testing.T) {
+	for _, stem := range []string{
+		"847_autopilot_run_triggered_at_idx",
+		"848_comment_delivery_obligation",
+		"849_comment_delivery_obligation_unique_idx",
+		"850_comment_delivery_obligation_due_idx",
+	} {
+		t.Run(stem, func(t *testing.T) {
+			f := newLedgerFixture(t, "upstream_gap_")
+			f.seed(t, stem)
+			f.seeded, f.seededRelations = f.ledger(t), f.relationCount(t)
+			err := f.runOnce(t)
+			f.assertRefusedWithNoSideEffect(t, err, "upstream migration line")
+			if !strings.Contains(err.Error(), stem) {
+				t.Errorf("missing foreign stem: %v", err)
+			}
+		})
+	}
 }

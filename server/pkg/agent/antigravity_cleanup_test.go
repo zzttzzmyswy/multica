@@ -28,8 +28,7 @@ func (t *stuckAntigravityTracker) signal(sig syscall.Signal) error {
 func (t *stuckAntigravityTracker) remaining() ([]int, error) {
 	return t.remainingPIDs, t.remainingErr
 }
-func (*stuckAntigravityTracker) unobservedTools() bool { return false }
-func (t *stuckAntigravityTracker) close()              { t.closed = true }
+func (t *stuckAntigravityTracker) close() { t.closed = true }
 
 func TestAntigravityRunCleanupReportsRemainingProcessesOnTimeout(t *testing.T) {
 	tracker := &stuckAntigravityTracker{

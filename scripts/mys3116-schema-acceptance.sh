@@ -187,6 +187,33 @@ if [ "$expected_head" -ge 836 ]; then
     "$(q "SELECT count(*) FROM pg_constraint WHERE conrelid = 'comment'::regclass AND conname = 'comment_pinned_consistency' AND convalidated")"
 fi
 
+if [ "$expected_head" -ge 861 ]; then
+  expect_eq "delivery obligations table" "comment_delivery_obligation" "$(q "SELECT to_regclass('comment_delivery_obligation')::text")"
+  for spec in comment.question:jsonb comment.question_answer:jsonb comment.question_answered_at:timestamptz \
+              comment.question_answer_comment_id:uuid skill.visibility:text skill.visible_to:_uuid \
+              issue_status.parks_agent_disabled_at:timestamptz autopilot_trigger.schedule_changed_at:timestamptz; do
+    column=${spec%:*}
+    expect_eq "$column column type" "${spec##*:}" "$(q "SELECT udt_name FROM information_schema.columns
+      WHERE table_schema=current_schema() AND table_name='${column%.*}' AND column_name='${column#*.}'")"
+  done
+  expect_eq "nullable parking flag without a default" "1" "$(q "SELECT count(*) FROM information_schema.columns
+    WHERE table_schema=current_schema() AND table_name='issue_status' AND column_name='parks_agent'
+      AND udt_name='bool' AND is_nullable='YES' AND column_default IS NULL")"
+  expect_eq "parking trigger enabled" "1" "$(q "SELECT count(*) FROM pg_trigger
+    WHERE tgrelid='issue_status'::regclass AND tgname='trg_issue_status_parks_agent_disabled_at'
+      AND tgfoid='stamp_issue_status_parks_agent_disabled_at()'::regprocedure AND tgenabled IN ('O','A')")"
+  expect_eq "no ledger entries in reserved gaps" "0" "$(q "SELECT count(*) FROM schema_migrations
+    WHERE split_part(version,'_',1) IN ('847','848','849','850','858','859')")"
+  for index in idx_task_supplement_capability_issue idx_task_supplement_issue idx_issue_unread_issue \
+               idx_issue_child_event_child idx_issue_child_event_parent idx_task_usage_task_covering \
+               idx_comment_delegated_failure_unsettled_task idx_autopilot_run_triggered_at \
+               uq_comment_delivery_obligation_target idx_comment_delivery_obligation_due \
+               idx_runtime_rate_limit_workspace_id idx_comment_delivery_obligation_workspace_issue \
+               idx_comment_delivery_obligation_agent; do
+    check_index "$index"
+  done
+fi
+
 step "Usage rollup: the REAL keys, not an approximation"
 
 # Two distinct keys matter here, and they are NOT the same width:

@@ -130,7 +130,7 @@ node -e '
   // The distribution publishes no collab image, so the service keeps the
   // upstream one at the upstream version — never MULTICA_IMAGE_TAG, which names
   // a fork version upstream never published.
-  want("collab image", collab.image, "ghcr.io/multica-ai/multica-collab:v0.16.1");
+  want("collab image", collab.image, "ghcr.io/multica-ai/multica-collab:v0.17.0");
   want("backend FF_ISSUE_DESCRIPTION_LIVE", backend.FF_ISSUE_DESCRIPTION_LIVE, "true");
   if (collab.ports && collab.ports.length) throw new Error("collab must not publish a port; editors reach it through the backend");
 ' "$collab_config"
@@ -892,5 +892,9 @@ for first_run_target in selfhost selfhost-build; do
   done
 done
 rm -f "$recipe_dir/.env.worktree"
+
+# The readiness wait's own failure handling (stopped vs. slow-starting backend)
+# lives in its own suite; run it from here so the script-checks job covers it.
+bash scripts/selfhost-wait.test.sh
 
 echo "self-host env derivation ok"
