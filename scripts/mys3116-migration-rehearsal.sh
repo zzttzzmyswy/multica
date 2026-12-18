@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Migration rehearsal for a fork sync. Five starting points, each upgraded by
+# Migration rehearsal for a fork sync. Six starting points, each upgraded by
 # the CANDIDATE build twice, on an isolated PostgreSQL. Nothing here touches
 # production, and every DSN comes from ADMIN_DSN.
 #
-#   1. from782  — a database the PREVIOUS release actually built: its own migrate
+#   1. from836  — a database the PREVIOUS release actually built: its own migrate
 #                 binary applied at the previous tag, then seeded with
 #                 representative rows.
-#   2. from759 — a database built by v0.13.0-myswy.1.
-#   3. from700 — a database built by v0.11.1-myswy.1.
-#   4. from_empty — a fresh database (what a new install gets).
-#   5. from660 — a database at the upload feature's block (the oldest supported
+#   2. from782 — a database built by v0.14.1-myswy.3.
+#   3. from759 — a database built by v0.13.0-myswy.1.
+#   4. from700 — a database built by v0.11.1-myswy.1.
+#   5. from_empty — a fresh database (what a new install gets).
+#   6. from660 — a database at the upload feature's block (the oldest supported
 #                 starting point), built the same way from `v0.9.0-myswy.2`.
 #
 # Each case asserts: the first candidate run adds exactly the new block, the
@@ -19,7 +20,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ADMIN_DSN="${ADMIN_DSN:?set ADMIN_DSN to an isolated superuser DSN}"
-BASE_TAG="${BASE_TAG:?set BASE_TAG to the previous release tag, e.g. v0.14.1-myswy.3}"
+BASE_TAG="${BASE_TAG:?set BASE_TAG to the previous release tag, e.g. v0.16.1-myswy.1}"
 OLD_TAG="${OLD_TAG:-v0.9.0-myswy.2}"
 HEAD_VERSION="${HEAD_VERSION:?set HEAD_VERSION to the highest migration number of this build}"
 OUT_DIR="${OUT_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/fork-sync-rehearsal.XXXXXX")}"
@@ -233,7 +234,7 @@ rehearse() {
     base_count=$(ledger_count "$db")
     say "  base built by the previous release: $base_count rows, head $(ledger_max "$db")"
     seed_business_rows "$db"
-    if [ "$label" = from782 ] || [ "$label" = from759 ]; then
+    if [ "$label" = from836 ] || [ "$label" = from782 ] || [ "$label" = from759 ]; then
       [[ "$(ledger_max "$db")" == "${label#from}_"* ]] || fail "expected the $label release ledger"
       pg_dump -Fc -f "$OUT_DIR/$label.dump" "$(dsn_for "$db")"
       db="sync_restored_${label}_$RUN_ID"
@@ -252,8 +253,12 @@ rehearse() {
   local after_first; after_first=$(ledger_count "$db")
   say "  after candidate run 1: $after_first rows (added $((after_first - base_count)))"
 
-  if [ -n "$base_tree" ] && [ $((after_first - base_count)) -ne $((HEAD_VERSION - ${label#from})) ]; then
-    fail "$label: unexpected number of new ledger rows"
+  # Count actual versions: the numeric distance includes unissued slots.
+  if [ -n "$base_tree" ]; then
+    local expected_delta
+    expected_delta=$(cd "$REPO_ROOT/server/migrations" && printf '%s\n' *.up.sql |
+      awk -F_ -v base="${label#from}" -v head="$HEAD_VERSION" '$1+0 > base && $1+0 <= head {n++} END {print n+0}')
+    [ $((after_first - base_count)) -eq "$expected_delta" ] || fail "$label: expected $expected_delta new versions"
   fi
   run_migrate "$REPO_ROOT" "$db" "$label candidate run 2"
   local after_second; after_second=$(ledger_count "$db")
@@ -278,6 +283,10 @@ rehearse() {
   invalid=$(psql "$(dsn_for "$db")" -v ON_ERROR_STOP=1 -tAqc 'SELECT count(*) FROM pg_index WHERE NOT indisready OR NOT indisvalid')
   [ "$invalid" = 0 ] || fail "$label: $invalid unusable indexes"
   say "  all indexes ready and valid"
+  if [ "$label" = from836 ] || [ "$label" = from_empty ]; then
+    ADMIN_DSN="$(dsn_for "$db")" OUT_DIR="$OUT_DIR/$label" HEAD_VERSION="$HEAD_VERSION" \
+      bash "$REPO_ROOT/scripts/mys3116-schema-acceptance.sh" >>"$LOG" 2>&1 || fail "$label: schema acceptance failed"
+  fi
   if [ "$base_count" -gt 0 ]; then
     local fp_after
     fp_after=$(fingerprint "$db")
@@ -301,7 +310,16 @@ else
     if [ ! -d "$PREV_WT" ]; then
       git -C "$REPO_ROOT" worktree add --detach "$PREV_WT" v0.13.0-myswy.1 >>"$LOG" 2>&1
     fi
-    rehearse from782 "$BASE_WT"
+    if [ "$BASE_TAG" = v0.16.1-myswy.1 ]; then
+      rehearse from836 "$BASE_WT"
+      EARLIER_WT="$OUT_DIR/base-v0.14.1-myswy.3"
+      if [ ! -d "$EARLIER_WT" ]; then
+        git -C "$REPO_ROOT" worktree add --detach "$EARLIER_WT" v0.14.1-myswy.3 >>"$LOG" 2>&1
+      fi
+      rehearse from782 "$EARLIER_WT"
+    else
+      rehearse from782 "$BASE_WT"
+    fi
     rehearse from759 "$PREV_WT"
   fi
   rehearse from700 "$MID_WT"

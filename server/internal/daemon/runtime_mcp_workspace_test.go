@@ -116,7 +116,7 @@ func TestWorkspaceResolveWithNoBindingsKeepsOnlyRuntimeServers(t *testing.T) {
 	}
 }
 
-func TestWorkspaceResolveThenRuntimeMergeAntigravityPrecedence(t *testing.T) {
+func TestAntigravityLeavesNativeServersForAgyAndChecksManagedPrecedence(t *testing.T) {
 	home := t.TempDir()
 	redirectTestHome(t, home)
 	config := filepath.Join(home, ".gemini", "config", "mcp_config.json")
@@ -135,11 +135,10 @@ func TestWorkspaceResolveThenRuntimeMergeAntigravityPrecedence(t *testing.T) {
 		{Name: "shared", Config: json.RawMessage(`{"type":"http","url":"https://workspace.example/mcp"}`)},
 		{Name: "private", Config: json.RawMessage(`{"command":"workspace-command"}`)},
 	}, `{"mcpServers":{"private":{"command":"agent-command"}}}`)
-	if len(servers) != 3 {
+	if len(servers) != 2 || servers["local"] != nil {
 		t.Fatalf("effective config = %#v", servers)
 	}
 	for _, want := range []struct{ name, key, value string }{
-		{"local", "url", "https://local.example/mcp"},
 		{"shared", "url", "https://workspace.example/mcp"},
 		{"private", "command", "agent-command"},
 	} {

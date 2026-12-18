@@ -104,7 +104,7 @@ var corsAllowedHeaders = []string{
 //
 // Referencing the handler constant rather than re-typing the string keeps a
 // rename from quietly switching the signal off (MUL-5492).
-var corsExposedHeaders = []string{
+var corsExposedHeaders = append([]string{
 	"ETag",
 	"X-Request-ID",
 	handler.HeaderCommentsTruncated,
@@ -112,7 +112,7 @@ var corsExposedHeaders = []string{
 	handler.HeaderActiveRunsTruncated,
 	handler.HeaderAgentTasksNextCursor,
 	handler.HeaderDashboardHistoryLimit,
-}
+}, middleware.APIRateLimitHeaders()...)
 
 // logSecretboxGateDisabled explains why a secretbox-gated integration stayed
 // off. A key that reached the process but fails to decode (invalid base64,
@@ -312,6 +312,16 @@ type RouterOptions struct {
 	// EmailService optionally overrides the default service.NewEmailService()
 	// instance (primarily for integration tests capturing verification codes).
 	EmailService *service.EmailService
+	// APIRateLimitRedis is the API rate limiter's client. It must honor
+	// context deadlines (ContextTimeoutEnabled) so a slow Redis admits
+	// requests instead of delaying them. Nil falls back to the store client.
+	APIRateLimitRedis redis.UniversalClient
+	// CacheRedis backs the request-path caches (PAT, daemon token,
+	// membership, empty claim, reclaim check, task supplement gate, task
+	// transcript watch, model catalog). It must honor context deadlines and
+	// fail fast (newCacheRedisClient) so a slow Redis becomes a cache miss
+	// rather than a stalled request. Nil falls back to the store client.
+	CacheRedis redis.UniversalClient
 }
 
 func buildChannelSupervisor(
@@ -605,14 +615,21 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Report interval for transcripts nobody is reading (MUL-11279). Setting it
 	// to the daemon default (150ms) turns the slow tier off without a release.
 	h.TaskMessageSlowFlushInterval = envDuration("MULTICA_TASK_MESSAGE_SLOW_FLUSH_INTERVAL", handler.DefaultTaskMessageSlowFlushInterval)
+	cacheRedis := opts.CacheRedis
+	if cacheRedis == nil {
+		cacheRedis = rdb
+	}
+	if cacheRedis != nil {
+		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(cacheRedis)
+		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(cacheRedis)
+		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(cacheRedis)
+	}
 	if rdb != nil {
 		h.UpdateStore = handler.NewRedisUpdateStore(rdb)
 		h.ModelListStore = handler.NewRedisModelListStore(rdb)
-		h.ModelCatalogCache = handler.NewRedisModelCatalogCache(rdb)
-		h.TaskSupplementClaimGate = handler.NewRedisTaskSupplementClaimGate(rdb)
-		h.TaskTranscriptWatch = handler.NewRedisTaskTranscriptWatch(rdb)
 		h.LocalSkillListStore = handler.NewRedisLocalSkillListStore(rdb)
 		h.LocalSkillImportStore = handler.NewRedisLocalSkillImportStore(rdb)
+		h.GithubStarRelayStore = handler.NewRedisGithubStarRelayStore(rdb)
 		h.LivenessStore = handler.NewRedisLivenessStore(rdb)
 		h.QoderRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.WebhookRateLimit{Limit: 6, Window: time.Minute})
 		h.WebhookRateLimiter = handler.NewRedisWebhookRateLimiter(rdb, handler.DefaultWebhookRateLimit())
@@ -1627,23 +1644,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	// Auth caches: PAT cache is shared between the regular Auth middleware,
 	// the DaemonAuth fallback (mul_) path, and the revoke handler
 	// (invalidate). DaemonTokenCache backs the DaemonAuth mdt_ path. Both
-	// constructors return nil when rdb is nil — every consumer handles that
-	// as "no cache, always hit DB".
-	patCache := auth.NewPATCache(rdb)
-	daemonTokenCache := auth.NewDaemonTokenCache(rdb)
+	// constructors return nil when cacheRedis is nil — every consumer handles
+	// that as "no cache, always hit DB".
+	patCache := auth.NewPATCache(cacheRedis)
+	daemonTokenCache := auth.NewDaemonTokenCache(cacheRedis)
 	h.PATCache = patCache
 	h.DaemonTokenCache = daemonTokenCache
-	h.MembershipCache = auth.NewMembershipCache(rdb)
+	h.MembershipCache = auth.NewMembershipCache(cacheRedis)
 
 	// Empty-claim cache: lets the daemon poll path skip a Postgres
 	// scan when a recent check confirmed the runtime had no queued
-	// task. Returns nil when rdb is nil — TaskService treats that
+	// task. Returns nil when cacheRedis is nil — TaskService treats that
 	// as "no cache, always hit DB" (existing behavior).
-	h.TaskService.EmptyClaim = service.NewEmptyClaimCache(rdb)
+	h.TaskService.EmptyClaim = service.NewEmptyClaimCache(cacheRedis)
 	// Stale-dispatch reclaim has a separate schedule because an empty queued
 	// verdict cannot represent a claim response lost after commit. Missing or
 	// failed Redis state keeps the historical PostgreSQL fallback.
-	h.TaskService.ReclaimCheck = service.NewReclaimCheckCache(rdb)
+	h.TaskService.ReclaimCheck = service.NewReclaimCheckCache(cacheRedis)
 
 	// Wire WS heartbeat after stores are finalized so the WS path uses the
 	// same (possibly Redis-backed) stores as the HTTP path.
@@ -1886,11 +1903,14 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Get("/runtimes/{runtimeId}/tasks/pending", h.ListPendingTasksByRuntime)
 		r.Post("/runtimes/{runtimeId}/update/{updateId}/result", h.ReportUpdateResult)
 		r.Post("/runtimes/{runtimeId}/cli-tools", h.ReportDaemonCLITools)
+		r.Post("/runtimes/{runtimeId}/rate-limits", h.ReportRuntimeRateLimits)
 		r.Post("/runtimes/{runtimeId}/models/{requestId}/result", h.ReportModelListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/{requestId}/result", h.ReportLocalSkillListResult)
 		r.Post("/runtimes/{runtimeId}/local-skills/import/{requestId}/result", h.ReportLocalSkillImportResult)
 		r.Post("/runtimes/{runtimeId}/environment-commands/claim", h.ClaimEnvironmentCommands)
 		r.Post("/runtimes/{runtimeId}/environment-commands/{commandId}/result", h.ReportEnvironmentCommandResult)
+		r.Post("/runtimes/{runtimeId}/github-star/claim", h.ClaimDaemonGithubStarRequest)
+		r.Post("/runtimes/{runtimeId}/github-star/{requestId}/complete", h.CompleteDaemonGithubStarRequest)
 
 		r.Get("/tasks/{taskId}/status", h.GetTaskStatus)
 		r.Post("/tasks/{taskId}/start", h.StartTask)
@@ -1908,6 +1928,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.Post("/tasks/{taskId}/messages", h.ReportTaskMessages)
 		r.Get("/tasks/{taskId}/messages", h.ListTaskMessages)
 		r.Post("/tasks/{taskId}/cancel-ack", h.AckTaskCancelled)
+		r.Post("/tasks/{taskId}/process-cleanup-confirmed", h.ConfirmTaskProcessCleanup)
 
 		r.Post("/workspaces/{workspaceId}/issues/gc-check", h.BatchIssueGCCheck)
 		r.Post("/workspaces/{workspaceId}/gc-check", h.BatchWorkspaceGCCheck)
@@ -1982,12 +2003,23 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		})
 	})
 
+	// Per-caller limit on every authenticated REST route below (MUL-11336).
+	// Mounted on each group, so a route added to one is limited without more
+	// configuration; TestAPIRateLimitCoversRESTRoutes holds that.
+	apiRateLimitRedis := opts.APIRateLimitRedis
+	if apiRateLimitRedis == nil {
+		apiRateLimitRedis = rdb
+	}
+	apiRateLimiter := newAPIRateLimiter(apiRateLimitConfigFromEnv(trustedProxies), apiRateLimitRedis, queries, entitlementClient, opts.BusinessMetrics)
+
 	// Browser-session relay for sandboxed plugin surfaces. The iframe talks to
 	// the host over MessagePort; the host calls this internal route with the
 	// signed-in user's session and the installation header. Keeping it outside
 	// /v1 prevents the Public API from accepting session cookies.
 	r.Group(func(r chi.Router) {
+		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
+		r.Use(apiRateLimiter.Middleware)
 		r.Route(pluginBridgePrefix, func(r chi.Router) {
 			registerPluginActionRoutes(r, h)
 			// ui / manual only. `event` is dispatched by the host off the event
@@ -1997,7 +2029,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 	})
 
 	r.Group(func(r chi.Router) {
+		r.Use(apiRateLimiter.AuthFailures)
 		r.Use(middleware.Auth(queries, patCache, cfSigner))
+		r.Use(apiRateLimiter.Middleware)
 		r.Use(middleware.RefreshCloudFrontCookies(cfSigner))
 
 		// Plugin Action API. Called by the HOST PAGE on the signed-in user's
@@ -2027,6 +2061,9 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 		r.With(h.RequireTrigger).Post("/api/me/whats-new/seen", h.MarkWhatsNewSeen)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/claim", h.ClaimStarPromptShowing)
 		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/starred", h.MarkStarPromptStarred)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/dismiss", h.DismissStarPrompt)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/check", h.CheckStarPromptGithubStar)
+		r.With(handler.RequireHumanActor).Post("/api/me/star-prompt/github-star/star", h.StarStarPromptGithubStar)
 		// Account deletion (MUL-10578) is for the person themselves, signed in
 		// through a session: the handlers also refuse personal access tokens.
 		r.With(handler.RequireHumanActor).Get("/api/me/deletion/preflight", h.GetAccountDeletionPreflight)
@@ -2821,6 +2858,8 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 				r.Post("/resolve", h.ResolveComment)
 				r.Delete("/resolve", h.UnresolveComment)
 				r.Post("/pin", h.PinComment)
+				// Agent questions (MUL-7067): a member answers the card.
+				r.With(handler.RequireHumanActor).Post("/question-answer", h.AnswerCommentQuestion)
 				r.Delete("/pin", h.UnpinComment)
 				r.Post("/reactions", h.AddReaction)
 				r.Delete("/reactions", h.RemoveReaction)
@@ -2931,6 +2970,7 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
 			// Runtimes
 			r.Route("/api/runtimes", func(r chi.Router) {
 				r.Get("/", h.ListAgentRuntimes)
+				r.Get("/rate-limits", h.ListRuntimeRateLimits)
 				r.Route("/{runtimeId}", func(r chi.Router) {
 					r.Patch("/", h.UpdateAgentRuntime)
 					r.Get("/usage", h.GetRuntimeUsage)
@@ -3285,6 +3325,7 @@ func newPublicMCPBackendRouter(h *handler.Handler, queries *db.Queries) http.Han
 				r.Put("/", h.UpdateIssue)
 				r.Post("/description/edits", h.EditIssueDescription)
 				r.Get("/comments", h.ListComments)
+				r.Get("/comments/{commentId}", h.GetIssueComment)
 				r.Get("/pinned-comments", h.ListPinnedComments)
 				r.Post("/comments", h.CreateComment)
 			})

@@ -21,9 +21,8 @@ import (
 	"github.com/multica-ai/multica/server/pkg/taskfailure"
 )
 
-// antigravityBackend runs managed MCP sessions through agy ACP. Runs with
-// native MCP inheritance use a one-shot prompt (`agy -p <prompt>`).
-// Despite the upstream flag name,
+// antigravityBackend implements Backend by spawning Google's Antigravity CLI
+// with a one-shot prompt (`agy -p <prompt>`). Despite the upstream flag name,
 // current agy print mode is still capable of running Antigravity tools; it is
 // the daemon-compatible mode because `agy -i` requires an attached TTY. Unlike
 // Claude / Codex / Cursor / Gemini, older Antigravity CLI releases exposed only
@@ -470,9 +469,6 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if _, err := exec.LookPath(execPath); err != nil {
 		return nil, fmt.Errorf("agy executable not found at %q: %w", execPath, err)
 	}
-	if raw := bytes.TrimSpace(opts.McpConfig); len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
-		return b.executeACP(ctx, execPath, prompt, opts)
-	}
 
 	// Guard against agy's silent no-op on an unrecognised --model: it exits 0
 	// with empty output, which would otherwise surface as a "completed" but
@@ -491,6 +487,20 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 		}
 	}
 
+	mcpDir, mcpNotice, err := b.prepareAntigravityMcp(opts)
+	if err != nil {
+		return nil, err
+	}
+	// Execute owns the MCP directory until the process is running; the reader
+	// goroutine then takes it over, so agy can read it until it exits.
+	releaseMcpDir := func() { removeAntigravityMcpDir(mcpDir) }
+	defer func() {
+		if releaseMcpDir != nil {
+			releaseMcpDir()
+		}
+	}()
+	opts.antigravityMcpDir = mcpDir
+
 	timeout := opts.Timeout
 	runCtx, cancel := runContext(ctx, timeout)
 	procCtx, stopProcess := context.WithCancel(context.Background())
@@ -507,6 +517,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	if opts.SkillInvocation != nil {
 		prompt = opts.SkillInvocation.antigravityPrompt(supportsAntigravitySlashSkills(runCtx, b.cfg, execPath, opts))
 	}
+	prompt += mcpNotice
 
 	allowSettings := supportsAntigravitySessionSettings(runCtx, b.cfg, execPath, opts)
 	args := buildAntigravityArgs(prompt, logPath, timeout, opts, allowSettings, b.cfg.Logger)
@@ -552,6 +563,7 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 	cleanup := newAntigravityRunCleanup(cmd, b.cfg.Logger)
 
 	b.cfg.Logger.Info("agy started", "pid", cmd.Process.Pid, "cwd", opts.Cwd, "model", opts.Model)
+	releaseMcpDir = nil
 
 	msgCh := make(chan Message, 256)
 	resCh := make(chan Result, 1)
@@ -732,8 +744,10 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			waitErr = nil
 		}
 		// Remove the managed hooks before the result is reported, so a
-		// follow-up run never observes them.
+		// follow-up run never observes them. The MCP directory goes too: it
+		// holds credentials and agy has exited.
 		supplements.close()
+		removeAntigravityMcpDir(mcpDir)
 		duration := time.Since(startTime)
 
 		sessionID := streamSessionID
@@ -792,6 +806,16 @@ func (b *antigravityBackend) Execute(ctx context.Context, prompt string, opts Ex
 			// that marker, the daemon records a failed turn as a blank success.
 			finalStatus = "failed"
 			finalError = fmt.Sprintf("agy provider error: %s", providerErr)
+		}
+		if (finalStatus == "timeout" || finalStatus == "failed") &&
+			len(turn.steps) == 0 && !mayHaveModelWork && antigravityProviderError(logPath) == "" {
+			// Print mode waits up to five minutes for MCP servers before the
+			// turn starts, in silence. When the turn never started, name the
+			// server that held it up. A server that was slow but connected
+			// says nothing about a failure later in the turn.
+			if waiting := antigravityMcpStillConnecting(logPath); waiting != "" {
+				finalError += "; " + waiting
+			}
 		}
 		if finalError != "" {
 			finalError = withAgentStderr(finalError, "agy", stderrBuf.Tail())
@@ -1249,7 +1273,7 @@ func supportsAntigravitySessionSettings(ctx context.Context, cfg Config, executa
 //
 //	agy -p <prompt> --dangerously-skip-permissions [--model <catalog id>]
 //	    --print-timeout <duration> --log-file <tmp>
-//	    [--conversation <id>] [--add-dir <cwd>]
+//	    [--conversation <id>] [--add-dir <cwd>] [--add-dir <mcp dir>]
 //
 // agy 1.0.6 added a `--model` flag (MUL-3125), so opts.Model is now wired
 // through when set. The value is the catalog identifier parseAntigravityModels
@@ -1287,6 +1311,10 @@ func buildAntigravityArgs(prompt, logPath string, timeout time.Duration, opts Ex
 	}
 	if opts.Cwd != "" {
 		args = append(args, "--add-dir", filepath.Clean(opts.Cwd))
+	}
+	if opts.antigravityMcpDir != "" {
+		// agy loads .agents/mcp_config.json from every --add-dir directory.
+		args = append(args, "--add-dir", opts.antigravityMcpDir)
 	}
 	args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)
 	customBlocked := antigravityBlockedArgs

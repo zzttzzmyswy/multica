@@ -19,6 +19,15 @@ const (
 	antigravityUnconfirmedWaitBudget = time.Second
 )
 
+// Antigravity confirms cleanup within the run. It does not use Pi's
+// deferred process-identity checks after handing the result to the daemon.
+type antigravityProcessTracker interface {
+	snapshot(bool) error
+	signal(syscall.Signal) error
+	remaining() ([]int, error)
+	close()
+}
+
 // antigravityGroupProcessTracker is used on platforms without pidfd/Darwin
 // birth-identity tracking (e.g. Windows). Unlike piGroupProcessTracker,
 // remaining() reports a non-empty PID slice with nil error while the process
@@ -29,9 +38,8 @@ type antigravityGroupProcessTracker struct {
 	gone func(*exec.Cmd, time.Duration) bool
 }
 
-func (*antigravityGroupProcessTracker) unobservedTools() bool { return false }
-func (*antigravityGroupProcessTracker) snapshot(bool) error   { return nil }
-func (*antigravityGroupProcessTracker) close()                {}
+func (*antigravityGroupProcessTracker) snapshot(bool) error { return nil }
+func (*antigravityGroupProcessTracker) close()              {}
 
 func (t *antigravityGroupProcessTracker) signal(sig syscall.Signal) error {
 	if t.cmd != nil {
@@ -93,12 +101,12 @@ func waitAntigravityProcessWith(waitFn func() error, releaseFn func(), cleanupEr
 // including tool commands that agy spawns in detached sessions/process groups
 // (setsid) and therefore survive a process-group signal alone.
 type antigravityRunCleanup struct {
-	mu       sync.Mutex
-	tracker  piProcessTracker
-	logger   *slog.Logger
-	budget   time.Duration
-	grace    time.Duration
-	termWait time.Duration
+	mu        sync.Mutex
+	tracker   antigravityProcessTracker
+	logger    *slog.Logger
+	budget    time.Duration
+	grace     time.Duration
+	termWait  time.Duration
 	once      sync.Once
 	done      chan struct{}
 	stop      chan struct{}
@@ -113,7 +121,7 @@ func newAntigravityRunCleanup(cmd *exec.Cmd, logger *slog.Logger) *antigravityRu
 	return newAntigravityRunCleanupWithTracker(cmd, newAntigravityProcessTracker(cmd), logger)
 }
 
-func newAntigravityRunCleanupWithTracker(cmd *exec.Cmd, tracker piProcessTracker, logger *slog.Logger) *antigravityRunCleanup {
+func newAntigravityRunCleanupWithTracker(cmd *exec.Cmd, tracker antigravityProcessTracker, logger *slog.Logger) *antigravityRunCleanup {
 	if logger == nil {
 		logger = slog.Default()
 	}

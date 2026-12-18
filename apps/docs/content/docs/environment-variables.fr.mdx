@@ -47,6 +47,7 @@ Vous devez aussi choisir un service d'e-mail ; sinon, les codes de vérification
 | `LOG_LEVEL` | valeur par défaut de l'application | Niveau de journalisation |
 | `MULTICA_SHUTDOWN_HOLD_DURATION` | `0` | Délai d'attente, après un signal d'arrêt, avant le début de l'arrêt propre |
 | `MULTICA_RUNTIME_RECONNECT_GRACE` | `3h` | Durée pendant laquelle un runtime hors ligne peut se reconnecter avant que ses exécutions en cours n'échouent ; les valeurs inférieures à `150s` sont relevées à ce plancher |
+| `MULTICA_AUTOPILOT_SCHEDULE_JITTER` | `0` (désactivé) | Si le champ des minutes du cron inclut 0 ou 30, chaque occurrence est décalée d’un délai fixe calculé à partir de l’ID du déclencheur. Ce délai est compris entre zéro inclus et la durée Go configurée exclue (par exemple `4m`). Les autres horaires ne sont pas décalés. |
 | `FF_LOCAL_SEARCH_INDEX` | `on` | Le Web et le Desktop maintiennent un index de recherche local par espace de travail. Une tâche dont les commentaires dépassent 16 Mio au total est indexée sans eux : la recherche locale ne trouve pas le texte de ces commentaires. Définissez `off` pour renvoyer les recherches vers le serveur |
 | `FF_DASHBOARD_HISTORY_365D` | `on` | Active la plage de 365 jours sur la page Statistiques ; définissez `off` si les requêtes annuelles sont trop lentes pour votre base de données |
 
@@ -140,7 +141,9 @@ Lorsque `S3_BUCKET` n'est pas défini, Multica utilise le disque local.
 
 | Variable | Défaut | Description |
 |---|---|---|
-| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Taille maximale du contenu des aperçus texte et HTML, plafonnée à `16MiB`. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB` (unités binaires). Les valeurs valides supérieures à `16MiB` sont ramenées à `16MiB` ; les valeurs invalides utilisent la valeur par défaut. Une limite plus élevée peut ralentir l’aperçu dans le navigateur, notamment la coloration syntaxique et le rendu Markdown. Redémarrer l’API après modification. Les limites de téléversement et de téléchargement restent inchangées. |
+| `MULTICA_MAX_PREVIEW_SIZE` | `2MiB` | Taille maximale du contenu des aperçus texte et HTML, plafonnée à `16MiB`. La limite s’applique au fichier stocké ; les fichiers UTF-16 avec une marque d’ordre des octets (BOM) sont convertis en UTF-8 pour l’aperçu, la réponse peut donc atteindre environ 1,5 fois cette taille. Accepte un entier positif en octets ou `KB`/`KiB`, `MB`/`MiB` (unités binaires). Les valeurs valides supérieures à `16MiB` sont ramenées à `16MiB` ; les valeurs invalides utilisent la valeur par défaut. Une limite plus élevée peut ralentir l’aperçu dans le navigateur, notamment la coloration syntaxique et le rendu Markdown. Redémarrer l’API après modification. Les limites de téléversement et de téléchargement restent inchangées. |
+
+Les aperçus Word (`.docx`), Excel (`.xlsx`, `.xls`) et d’archives (`.zip`, `.tar`, `.tar.gz`, `.tgz`) ont une limite distincte de `16MiB`. Seule une valeur de `MULTICA_MAX_PREVIEW_SIZE` inférieure à `2MiB` abaisse cette limite à la valeur configurée.
 
 ### S3 ou stockage compatible
 
@@ -188,12 +191,19 @@ Utilisez `ATTACHMENT_DOWNLOAD_MODE=proxy` lorsque le point de terminaison — un
 | `RATE_LIMIT_INVITATION_ACTOR_10M` | `10` | Invitations à l'espace de travail que chaque personne qui invite peut créer par fenêtre glissante de 10 minutes ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_WORKSPACE_24H` | `50` | Invitations que l'ensemble des administrateurs peuvent créer par espace de travail et par fenêtre glissante de 24 heures ; `0` désactive cette limite |
 | `RATE_LIMIT_INVITATION_RECIPIENT_24H` | `6` | Invitations qu'une même adresse e-mail destinataire normalisée peut recevoir, tous espaces de travail confondus, par fenêtre glissante de 24 heures ; `0` désactive cette limite |
+| `RATE_LIMIT_API_PAT_PER_HOUR` | `0` | Requêtes API par heure que les jetons d'accès personnels d'une personne peuvent envoyer dans chaque espace de travail, et à nouveau hors espace de travail ; `0` signifie illimité. Nécessite `REDIS_URL`. Voir [Limites de débit](/auth-tokens#rate-limits) |
+| `RATE_LIMIT_API_SESSION_PER_HOUR` | `0` | La même limite pour les sessions de connexion web, Desktop et mobile, comptées à part des jetons ; `0` signifie illimité |
+| `RATE_LIMIT_API_TASK_PER_HOUR` | `0` | Requêtes API par heure pour le jeton temporaire de chaque exécution d'agent ; `0` signifie illimité |
+| `RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR` | `0` | Échecs d'authentification par heure depuis une même IP cliente avant que l'API réponde `429` au lieu de `401` ; `0` signifie illimité |
+| `RATE_LIMIT_API_ACTION` | `enforce` | `enforce` refuse avec `429` les requêtes au-delà des limites `RATE_LIMIT_API_*` ; `observe` se contente de les signaler dans les métriques et les en-têtes `X-RateLimit-*` ; `off` les désactive |
 | `RATE_LIMIT_TRUSTED_PROXIES` | vide | CIDR des proxys autorisés à fournir `X-Forwarded-For`, séparés par des virgules |
 | `MULTICA_TRUSTED_PROXIES` | vide | CIDR des proxys de confiance pour les webhooks d'automatisation et les connexions en temps réel |
 
 Les déploiements situés derrière un proxy inverse doivent lister les plages d'adresses réelles de leurs proxys. Ne faites pas confiance à toutes les sources sans distinction, sinon les clients peuvent falsifier les IP transmises.
 
 Sans `REDIS_URL`, les limites de débit d'authentification basculent vers un limiteur borné en mémoire par IP (nœud unique, avec agrégation IPv6 par `/64`), et les limites d'invitation fonctionnent également dans la mémoire locale du processus. Avec `REDIS_URL` configuré, les deux sont partagées entre les réplicas ; si le Redis configuré est indisponible, les routes d'authentification et la création d'invitations échouent en mode sécurisé (fail closed) avec une erreur `503` réessayable au lieu de laisser passer des requêtes non limitées.
+
+Les limites horaires de l’API (`RATE_LIMIT_API_*`) nécessitent `REDIS_URL`. Sans cette variable, elles sont désactivées. Si la vérification Redis échoue ou dépasse le délai imparti, le limiteur laisse passer la requête sans la compter.
 
 ## Co-édition en direct des documents [#live-doc-co-editing]
 
@@ -296,6 +306,7 @@ Les variables ci-dessous sont lues sur l'ordinateur qui exécute vos agents, et 
 | `MULTICA_CODEX_HANDSHAKE_TIMEOUT` | `30s` ; `thread/start`, `thread/resume` : `60s` | Plafonds de la poignée de main au démarrage du Codex app-server. Une valeur explicite remplace globalement les deux budgets |
 | `MULTICA_CODEX_MEMORY` | désactivé | `1`, `true`, `yes` ou `on` conserve la mémoire native de Codex dans les exécutions Codex gérées par le daemon ; par défaut, elle est désactivée pour chaque exécution. Voir [Mémoire native et sous-agents de Codex](/daemon-runtimes#codex-memory) |
 | `MULTICA_CODEX_MULTI_AGENT` | désactivé | Mêmes valeurs ; conserve les sous-agents natifs de Codex. L'exécution est considérée comme terminée dès que le fil parent se termine, et les résultats que les sous-agents n'ont pas encore rendus sont perdus |
+| `MULTICA_CODEX_INHERIT_USER_HOOKS` | désactivé | Définissez `1`, `true`, `yes` ou `on` pour [hériter des hooks utilisateur de Codex](/daemon-runtimes#codex-hooks). La valeur `0` désactive l’héritage même si `codex_inherit_user_hooks` est activé dans le profil. Redémarrez le daemon après toute modification. `daemon start` n’a pas d’option correspondante. |
 | `MULTICA_CODEX_TURN_INTERRUPT_TIMEOUT` | `2s` | Délai de grâce, après une annulation, accordé au Codex app-server pour accuser réception de `turn/interrupt` et émettre `turn/completed`, afin de conserver la consommation finale de tokens avant le nettoyage forcé du processus. Sur des hôtes inhabituellement lents, ajustez-le à partir de la latence d'interruption enregistrée dans les journaux du daemon |
 | `MULTICA_DAEMON_AUTO_UPDATE` | Cloud `true` ; auto-hébergé `false` | Vérifier et appliquer automatiquement ou non les mises à jour du CLI |
 | `MULTICA_DAEMON_AUTO_UPDATE_INTERVAL` | `6h` | Intervalle de vérification des mises à jour |
@@ -446,6 +457,7 @@ Clés prises en charge :
 | `agent_tool_watchdog` | identique à `agent_idle_watchdog` | Durée maximale de silence pendant un appel d'outil ; avec `0s`, le watchdog du daemon n'arrête jamais une exécution à cause d'un appel d'outil silencieux, et l'exécution n'est plus bornée que par `agent_timeout`, illimité par défaut |
 | `codex_semantic_inactivity_timeout` | dérivée | Seuil de silence sémantique de Codex. Si rien n'est défini, il prend le plus grand des budgets des watchdogs d'inactivité et d'outil ; un budget d'outil de `0` se rabat sur le budget d'inactivité, et ce n'est que lorsque l'ensemble des watchdogs est désactivé que Codex conserve son propre `10m` ; pendant un `clock.sleep` de Codex (`12h` au maximum), il attend la fin annoncée plus au plus `1m`, et au moins ce seuil depuis le début du sleep |
 | `codex_handshake_timeout` | `30s` ; `thread/start`, `thread/resume` : `60s` | Plafonds de la poignée de main au démarrage du Codex app-server. Une valeur explicite remplace globalement les deux budgets |
+| `codex_inherit_user_hooks` | `false` | [hériter des hooks utilisateur](/daemon-runtimes#codex-hooks) |
 | `disable_auto_update` | suit l'environnement | `true` désactive la mise à jour automatique ; `false` efface la surcharge locale et revient à la variable d'environnement ou à la valeur par défaut |
 | `auto_update_check_interval` | `6h` | Intervalle de vérification des mises à jour |
 | `disable_auto_reload` | suit l'environnement | `true` empêche le daemon de suivre un binaire remplacé sur disque ; `false` efface la surcharge locale. Résolu indépendamment de `disable_auto_update` |

@@ -133,6 +133,7 @@ services:
       MULTICA_DATABASE_CONNECT_TIMEOUT: ${MULTICA_DATABASE_CONNECT_TIMEOUT:-5s}
       MULTICA_SHUTDOWN_HOLD_DURATION: ${MULTICA_SHUTDOWN_HOLD_DURATION:-}
       MULTICA_RUNTIME_RECONNECT_GRACE: ${MULTICA_RUNTIME_RECONNECT_GRACE:-}
+      MULTICA_AUTOPILOT_SCHEDULE_JITTER: ${MULTICA_AUTOPILOT_SCHEDULE_JITTER:-}
       ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:-}
       ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
@@ -189,6 +190,13 @@ services:
       # REDIS_URL is set. Behind a reverse proxy, leaving it empty puts every
       # user in the proxy's single bucket.
       RATE_LIMIT_TRUSTED_PROXIES: ${RATE_LIMIT_TRUSTED_PROXIES:-}
+      # Hourly API request limits, leaky bucket (needs REDIS_URL). Empty or 0
+      # = unlimited; see .env.example for what each one counts.
+      RATE_LIMIT_API_PAT_PER_HOUR: ${RATE_LIMIT_API_PAT_PER_HOUR:-}
+      RATE_LIMIT_API_SESSION_PER_HOUR: ${RATE_LIMIT_API_SESSION_PER_HOUR:-}
+      RATE_LIMIT_API_TASK_PER_HOUR: ${RATE_LIMIT_API_TASK_PER_HOUR:-}
+      RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR: ${RATE_LIMIT_API_UNAUTHENTICATED_PER_HOUR:-}
+      RATE_LIMIT_API_ACTION: ${RATE_LIMIT_API_ACTION:-}
       # Server-side LLM layer, backing internal helpers such as chat title
       # generation. Both the API key and the base URL empty = layer disabled,
       # and callers fall back silently rather than failing. MULTICA_LLM_MAX_RETRIES
@@ -276,7 +284,7 @@ services:
       # Feature flags, documented in .env.example. Each is passed only when
       # set: an empty FF_ value would pin the flag off instead of leaving the
       # default. Live issue descriptions are off until
-      # FF_ISSUE_DESCRIPTION_LIVE=true; the other two are kill switches for
+      # FF_ISSUE_DESCRIPTION_LIVE=true; the others are kill switches for
       # features that are on by default.
       FF_ISSUE_DESCRIPTION_LIVE:
       FF_LOCAL_SEARCH_INDEX:
@@ -302,7 +310,7 @@ services:
     # its own tag variable on purpose: MULTICA_IMAGE_TAG names a fork version
     # the upstream registry never published, so deriving this tag from it
     # rendered a reference that could not be pulled.
-    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/multica-ai/multica-collab}:${MULTICA_COLLAB_IMAGE_TAG:-v0.16.1}
+    image: ${MULTICA_COLLAB_IMAGE:-ghcr.io/multica-ai/multica-collab}:${MULTICA_COLLAB_IMAGE_TAG:-v0.17.0}
     profiles: ["collab"]
     depends_on:
       - backend
