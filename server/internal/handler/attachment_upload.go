@@ -1172,10 +1172,11 @@ func validatePresignUploadRequest(w http.ResponseWriter, req presignUploadReques
 // attachmentObjectKey builds the permanent key for a published attachment,
 // matching the multipart path's layout so both writers produce one namespace.
 func attachmentObjectKey(workspaceID, userID, attachmentID, filename string) string {
+	ext := storage.KeyExt(filename)
 	if workspaceID != "" {
-		return "workspaces/" + workspaceID + "/" + attachmentID + path.Ext(filename)
+		return "workspaces/" + workspaceID + "/" + attachmentID + ext
 	}
-	return "users/" + userID + "/" + attachmentID + path.Ext(filename)
+	return "users/" + userID + "/" + attachmentID + ext
 }
 
 // decodeBoundedJSON decodes a JSON request body into out, writing a 400 (or 413)
