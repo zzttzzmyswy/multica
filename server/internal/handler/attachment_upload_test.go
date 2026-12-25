@@ -1305,3 +1305,82 @@ func TestUploadRevalidationAfterCachedProjectAccess(t *testing.T) {
 		t.Fatalf("after revocation: status %d, copies %d", w.Code, store.finalizeCalls)
 	}
 }
+
+// TestDirectUploadUnusualExtensionUsesKeyExtAndSignsDownload verifies that
+// presigned direct upload aligns with upstream #13749 (storage.KeyExt):
+// filenames whose extension contains '#', '?', '%', or non-ASCII characters
+// publish under an ASCII-safe extensionless key so signed download URLs never
+// break, while preserving the original display filename.
+func TestDirectUploadUnusualExtensionUsesKeyExtAndSignsDownload(t *testing.T) {
+	store := installDirectUploadStorage(t)
+	payload := []byte("hello unusual extension payload")
+
+	cases := []struct {
+		name     string
+		filename string
+		wantExt  string
+	}{
+		{name: "hash in ext", filename: "report.v1#draft", wantExt: ""},
+		{name: "query in ext", filename: "notes.txt?raw=1", wantExt: ""},
+		{name: "percent in ext", filename: "archive.tar%20gz", wantExt: ""},
+		{name: "non-ascii ext", filename: "文档.测试", wantExt: ""},
+		{name: "normal ascii ext", filename: "图表.png", wantExt: ".png"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			beforeKeys := len(store.presignedKeys)
+			presign := presignUpload(t, presignUploadRequest{
+				Filename:    tc.filename,
+				ContentType: "application/octet-stream",
+				SizeBytes:   int64(len(payload)),
+			}, testUserID, testWorkspaceID)
+			stagingKey := store.presignedKeys[beforeKeys]
+			store.putStagingObject(stagingKey, payload, "application/octet-stream")
+
+			w := completeUpload(t, presign.AttachmentID, testUserID, testWorkspaceID)
+			if w.Code != http.StatusOK {
+				t.Fatalf("complete status = %d, want 200: %s", w.Code, w.Body.String())
+			}
+			var completed AttachmentResponse
+			if err := json.Unmarshal(w.Body.Bytes(), &completed); err != nil {
+				t.Fatalf("decode complete response: %v", err)
+			}
+			if completed.Filename != tc.filename {
+				t.Fatalf("completed filename = %q, want %q", completed.Filename, tc.filename)
+			}
+
+			wantKey := "workspaces/" + testWorkspaceID + "/" + presign.AttachmentID + tc.wantExt
+			if gotKey := attachmentObjectKey(testWorkspaceID, testUserID, presign.AttachmentID, tc.filename); gotKey != wantKey {
+				t.Fatalf("attachmentObjectKey = %q, want %q", gotKey, wantKey)
+			}
+			if _, ok := store.object(wantKey); !ok {
+				t.Fatalf("published object not found at expected key %q", wantKey)
+			}
+			if strings.ContainsAny(completed.URL, "#?%") {
+				t.Fatalf("published URL %q contains raw URL-breaking characters", completed.URL)
+			}
+
+			// Verify signed download metadata resolves cleanly using the published key.
+			req := httptest.NewRequest(http.MethodGet, "/api/attachments/"+presign.AttachmentID, nil)
+			req.Header.Set("X-User-ID", testUserID)
+			req.Header.Set("X-Workspace-ID", testWorkspaceID)
+			req = testutil.WithURLParams(req, "id", presign.AttachmentID)
+			dlRec := httptest.NewRecorder()
+			testHandler.GetAttachmentByID(dlRec, req)
+			if dlRec.Code != http.StatusOK {
+				t.Fatalf("GetAttachmentByID status = %d, want 200: %s", dlRec.Code, dlRec.Body.String())
+			}
+			var meta AttachmentResponse
+			if err := json.Unmarshal(dlRec.Body.Bytes(), &meta); err != nil {
+				t.Fatalf("decode GetAttachmentByID response: %v", err)
+			}
+			if meta.Filename != tc.filename {
+				t.Fatalf("meta filename = %q, want %q", meta.Filename, tc.filename)
+			}
+			if meta.DownloadURL == "" {
+				t.Fatalf("expected non-empty DownloadURL in %+v", meta)
+			}
+		})
+	}
+}

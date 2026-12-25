@@ -59,8 +59,9 @@ type StorageUsageQuerier interface {
 // StorageLimitReachedError is returned when an enforced storage limit refuses
 // new bytes. Used is what the workspace held when it was refused.
 type StorageLimitReachedError struct {
-	Used  int64
-	Limit int64
+	Requested int64
+	Used      int64
+	Limit     int64
 }
 
 func (e *StorageLimitReachedError) Error() string {
@@ -130,7 +131,7 @@ func (q StorageQuota) EvaluateAdmission(ctx context.Context, workspaceID pgtype.
 	var refusal error
 	if decision.Gate.Action == entitlement.ActionEnforce {
 		result = "rejected"
-		refusal = &StorageLimitReachedError{Used: used, Limit: gateLimit(decision)}
+		refusal = &StorageLimitReachedError{Requested: max(bytes, 0), Used: used, Limit: gateLimit(decision)}
 	}
 	return func() {
 		q.recordOverage(ctx, workspaceID, decision, attempted)

@@ -347,6 +347,8 @@ func TestSupportedLedgersAreAccepted(t *testing.T) {
 	}{
 		{name: "empty database"},
 		{name: "released .2 upload set", through: "660_attachment_upload_session_workspace"},
+		{name: "released v0.17.0-myswy.1 set", through: "861_comment_delivery_obligation_agent_idx"},
+		{name: "full 4-digit head", through: "1058_project_member_chat_workspace_idx"},
 		{name: "interrupted run", through: "003_task_context"},
 		{name: "duplicate numeric prefixes", through: "026_task_messages"},
 		{name: "conditional skips", through: "469_issue_status_lifecycle_categories"},
@@ -564,6 +566,16 @@ func TestUpstreamVersionsInForkGapsRefusedBeforeWriting(t *testing.T) {
 		"848_comment_delivery_obligation",
 		"849_comment_delivery_obligation_unique_idx",
 		"850_comment_delivery_obligation_due_idx",
+		"868_attachment_issue_workspace_idx",
+		"869_drop_attachment_issue_index",
+		"870_drop_issue_title_trgm_index",
+		"871_drop_project_title_trgm_index",
+		"885_drop_redundant_agent_task_queue_issue_id_index",
+		"886_drop_redundant_issue_project_index",
+		"887_drop_redundant_issue_workspace_index",
+		"888_drop_redundant_agent_runtime_workspace_index",
+		"1000_drop_agent_task_queue_agent_foreign_key",
+		"1054_project_member_chat_workspace_idx",
 	} {
 		t.Run(stem, func(t *testing.T) {
 			f := newLedgerFixture(t, "upstream_gap_")

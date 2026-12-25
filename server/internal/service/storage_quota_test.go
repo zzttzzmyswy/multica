@@ -106,7 +106,7 @@ func TestStorageQuotaActions(t *testing.T) {
 			if gotErr := errors.As(err, &reached); gotErr != tc.wantErr {
 				t.Fatalf("admit = %v, want refused %v", err, tc.wantErr)
 			}
-			if reached != nil && (reached.Used != 900 || reached.Limit != 1000) {
+			if reached != nil && (reached.Requested != tc.bytes || reached.Used != 900 || reached.Limit != 1000) {
 				t.Fatalf("refusal = %+v", reached)
 			}
 		})

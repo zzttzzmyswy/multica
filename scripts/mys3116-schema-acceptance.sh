@@ -121,7 +121,7 @@ expect_eq "the covering index includes size_bytes" \
             AND pg_get_indexdef(i.indexrelid) LIKE '%INCLUDE (size_bytes)%'")"
 
 step "Ledger reached this build's head"
-expected_head="${HEAD_VERSION:-$(basename "$(ls "$ROOT_DIR"/server/migrations/*.up.sql | LC_ALL=C sort | tail -1)" | cut -d_ -f1)}"
+expected_head="${HEAD_VERSION:-$(find "$ROOT_DIR/server/migrations" -maxdepth 1 -name '*.up.sql' -printf '%f\n' | sed 's/_.*//' | sort -n | tail -1)}"
 expect_eq "schema_migrations max is $expected_head" "$expected_head" \
   "$(q "SELECT max(split_part(version, '_', 1)::int) FROM schema_migrations")"
 # Named by their FORK versions, which are the upstream numbers +4: the two the
@@ -214,6 +214,53 @@ if [ "$expected_head" -ge 861 ]; then
   done
 fi
 
+if [ "$expected_head" -ge 1058 ]; then
+  step "1058 sync: 4-digit head, zero public foreign keys, new objects, and retired indexes"
+  expect_eq "numeric-ordered ledger head is 1058_project_member_chat_workspace_idx" \
+    "1058_project_member_chat_workspace_idx" \
+    "$(q "SELECT version FROM schema_migrations ORDER BY split_part(version, '_', 1)::int DESC, version DESC LIMIT 1")"
+  expect_eq "no ledger entries in reserved gaps 867-871 or 878-888" "0" \
+    "$(q "SELECT count(*) FROM schema_migrations
+      WHERE split_part(version,'_',1)::int BETWEEN 867 AND 871
+         OR split_part(version,'_',1)::int BETWEEN 878 AND 888")"
+  expect_eq "public schema has zero foreign keys after 98 FK drop migrations" "0" \
+    "$(q "SELECT count(*) FROM pg_constraint
+      WHERE contype = 'f' AND connamespace = 'public'::regnamespace")"
+  for table in secret_scan_setting secret_finding storage_cleanup_preview storage_cleanup_preview_attachment \
+               chat_session_agent_state qoder_session_cleanup project_channel_post project_channel_reader \
+               user_two_factor user_totp user_recovery_code auth_login_challenge \
+               user_passkey user_passkey_ceremony project_member_chat; do
+    expect_eq "table $table exists" "$table" "$(q "SELECT to_regclass('$table')::text")"
+  done
+  for index in uq_secret_finding_comment_fingerprint idx_secret_finding_workspace_status idx_secret_finding_issue \
+               idx_attachment_issue_workspace idx_inbox_archived_by_issue idx_feedback_workspace \
+               idx_workspace_invitation_workspace idx_issue_wakeup_pr_checks_issue \
+               idx_project_chat_session idx_project_checkin_due \
+               idx_github_pull_request_local_open_workspace idx_activity_log_unlinked_workspace \
+               idx_agent_task_queue_agent_completed_activity idx_activity_log_project_feed \
+               uq_qoder_session_cleanup_session idx_qoder_session_cleanup_due \
+               idx_qoder_session_cleanup_workspace idx_agent_task_queue_active_session \
+               idx_storage_cleanup_preview_created_at idx_agent_task_queue_runtime_unfinished \
+               project_channel_session_idx idx_auth_login_challenge_user idx_auth_login_challenge_expires \
+               idx_user_passkey_user idx_user_passkey_ceremony_user \
+               idx_agent_task_queue_issue_unfinished idx_project_member_chat_checkin_due \
+               idx_agent_task_queue_claim_rank idx_project_member_chat_workspace; do
+    check_index "$index"
+  done
+  for retired in idx_task_usage_task_id idx_attachment_issue idx_agent_task_queue_claim_candidates \
+                 idx_agent_task_queue_issue_id idx_issue_project idx_issue_workspace \
+                 idx_agent_runtime_workspace idx_github_pull_request_workspace idx_skill_file_skill \
+                 idx_agent_skill_agent agent_invocation_target_agent_id_idx idx_agent_workspace \
+                 idx_skill_workspace idx_member_workspace idx_squad_member_squad \
+                 idx_task_usage_hourly_workspace_agent_time idx_issue_first_executed_at \
+                 idx_autopilot_run_status idx_sys_cron_exec_failed_recent \
+                 agent_task_queue_originator_user_id_idx idx_agent_task_queue_escalation_for \
+                 agent_task_wakeup_terminal_idx; do
+    expect_eq "retired index $retired is gone" "" \
+      "$(q "SELECT to_regclass('$retired')::text" | sed 's/^$//')"
+  done
+fi
+
 step "Usage rollup: the REAL keys, not an approximation"
 
 # Two distinct keys matter here, and they are NOT the same width:
@@ -299,7 +346,7 @@ This script fails when any of the following is true:
       no longer be an index-only scan)
 
   LEDGER
-    - max(version) differs from the expected head
+    - numeric prefix max(split_part(version, '_', 1)::int) differs from the expected head
     - any of the sampled versions is absent from schema_migrations
 
   ROLLUP (735-742, 755)
