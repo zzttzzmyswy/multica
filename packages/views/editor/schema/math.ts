@@ -3,6 +3,7 @@
  * collaboration server can parse and serialize documents in Node.
  */
 import { Node, mergeAttributes } from "@tiptap/core";
+import { matchSingleDollarMathAt } from "@multica/ui/markdown/math";
 
 export const InlineMathSchema = Node.create({
   name: "inlineMath",
@@ -42,9 +43,33 @@ export const InlineMathSchema = Node.create({
     ];
   },
 
-  // Single-dollar inline math is intentionally not parsed from Markdown and has
-  // no typing input rule. Dollar amounts like `$100~$120` must stay literal;
-  // users should write explicit `$$...$$` blocks for math.
+  // Strict single-dollar inline math parsed from Markdown using the same
+  // Pandoc-style delimiter rules as the readonly renderers. No typing input
+  // rule is registered so typing currency like `$100~$120` stays literal.
+  markdownTokenizer: {
+    name: "inlineMath",
+    level: "inline" as const,
+    start(src: string) {
+      return src.indexOf("$");
+    },
+    tokenize(src: string, tokens: Array<{ raw?: string }> = []) {
+      if (!src.startsWith("$")) return undefined;
+      const prevRaw = tokens[tokens.length - 1]?.raw;
+      const prevChar = prevRaw ? prevRaw[prevRaw.length - 1] : undefined;
+      const match = matchSingleDollarMathAt(src, 0, prevChar);
+      if (!match) return undefined;
+      return {
+        type: "inlineMath",
+        raw: src.slice(0, match.end),
+        attributes: { expression: match.expression },
+      };
+    },
+  },
+
+  parseMarkdown: (token: any, helpers: any) => {
+    return helpers.createNode("inlineMath", token.attributes);
+  },
+
   renderMarkdown: (node: any) => {
     const expression = String(node.attrs?.expression ?? "");
     return `$${expression}$`;

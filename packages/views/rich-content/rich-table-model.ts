@@ -5,6 +5,7 @@ import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
 import { mathFromMarkdown } from "mdast-util-math";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { math } from "micromark-extension-math";
+import { strictSingleDollarMath } from "@multica/ui/markdown/math";
 
 type ElementWithChildren = ReactElement<{ children?: ReactNode }>;
 
@@ -69,11 +70,16 @@ function collectTables(node: MdastNodes, out: Span[]): void {
   if ("children" in node) for (const child of node.children) collectTables(child, out);
 }
 
-// The block syntax RichContent's own parse sees (remark-gfm, remark-math), so
-// both find the same tables: a `|` line inside `$$` is not one.
+// The block syntax RichContent's own parse sees (remark-gfm, remark-math,
+// strict single-dollar math), so both find the same tables: a `|` line inside
+// `$$` is not one.
 function tableSpans(markdown: string): Span[] {
   const tree = fromMarkdown(markdown, {
-    extensions: [gfmTable(), math()],
+    extensions: [
+      gfmTable(),
+      math({ singleDollarTextMath: false }),
+      strictSingleDollarMath() as unknown as ReturnType<typeof math>,
+    ],
     mdastExtensions: [gfmTableFromMarkdown(), mathFromMarkdown()],
   });
   const spans: Span[] = [];
