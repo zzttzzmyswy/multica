@@ -48,6 +48,7 @@ import type { Attachment } from "@multica/core/types";
 // exports the shiki-based CodeBlock, which would pull shiki into the chunk.
 import { isAllowedFileCardHref } from "@multica/ui/markdown/file-cards";
 import { isIssueIdentifier } from "@multica/ui/markdown/issue-identifiers";
+import { remarkStrictSingleDollarMath } from "@multica/ui/markdown/math";
 import {
   markdownSanitizeSchema,
   markdownUrlTransform,
@@ -728,6 +729,7 @@ const COMPONENTS: Partial<Components> = {
 // being silenced.
 const REMARK_PLUGINS = [
   [remarkMath, { singleDollarTextMath: false }],
+  remarkStrictSingleDollarMath,
   remarkCallout,
   remarkBreaks,
   [remarkGfm, { singleTilde: false }],

@@ -230,3 +230,19 @@ describe('reference definitions during linkification', () => {
     )
   })
 })
+
+describe('strict inline math ranges during preprocessing', () => {
+  it('still links bare URLs that appear between currency amounts', () => {
+    const source = 'Budget $100 see https://example.com or $200 total'
+    expect(preprocessLinks(source)).toBe(
+      'Budget $100 see [https://example.com](https://example.com) or $200 total',
+    )
+  })
+
+  it('keeps URLs inside genuine single-dollar math untouched', () => {
+    const source = 'Formula $\\text{https://example.com}$ and https://outside.example'
+    expect(preprocessLinks(source)).toBe(
+      'Formula $\\text{https://example.com}$ and [https://outside.example](https://outside.example)',
+    )
+  })
+})

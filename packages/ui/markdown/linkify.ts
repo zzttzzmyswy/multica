@@ -1,6 +1,7 @@
 import LinkifyIt from 'linkify-it'
 import { fromMarkdown } from 'mdast-util-from-markdown'
 import type { Nodes } from 'mdast'
+import { matchSingleDollarMathAt } from './math'
 
 /**
  * Linkify - URL and file path detection for markdown preprocessing
@@ -125,36 +126,60 @@ export function findCodeRanges(text: string): CodeRange[] {
     }
   }
 
-  // Find inline math ($...$)
-  const inlineMathRegex = /(?<!\$)\$(?!\$)([^$\n]+)\$(?!\$)/g
-  while ((match = inlineMathRegex.exec(text)) !== null) {
-    const pos = match.index
-    const insideOther = ranges.some((r) => pos >= r.start && pos < r.end)
-    if (!insideOther) {
-      ranges.push({ start: pos, end: pos + match[0].length })
-    }
-  }
+  // Scan inline code spans (matching backtick runs) and strict single-dollar
+  // inline math left-to-right so their precedence mirrors Markdown parsing
+  // (e.g. `` `$x$` `` stays inline code, and currency `$100 ... $200` never
+  // swallows links or issue identifiers between the amounts).
+  if (text.includes('`') || text.includes('$')) {
+    const inlineCodeRegex = /(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\r?\n))*?)(?<!`)\1(?!`)/g
+    let cursor = 0
+    while (cursor < text.length) {
+      const nextTick = text.indexOf('`', cursor)
+      const nextDollar = text.indexOf('$', cursor)
+      if (nextTick === -1 && nextDollar === -1) break
 
-  // Find inline code spans with matching backtick runs.
-  // Ignore spans inside fenced code or math blocks.
-  // Inline code can span soft line breaks, but not a blank paragraph boundary
-  // (LF or CRLF).
-  const inlineRegex = /(?<!`)(`+)(?!`)((?:[^\n]|\n(?![ \t]*\r?\n))*?)(?<!`)\1(?!`)/g
-  while ((match = inlineRegex.exec(text)) !== null) {
-    const pos = match.index
-    const end = pos + match[0].length
-    // An inline span cannot cross a block-code boundary.
-    const crossedBlock = blockRanges.find((r) => pos < r.end && end > r.start)
-    if (crossedBlock) {
-      inlineRegex.lastIndex = crossedBlock.end
-      continue
+      const pos =
+        nextTick === -1
+          ? nextDollar
+          : nextDollar === -1
+            ? nextTick
+            : Math.min(nextTick, nextDollar)
+
+      const insideOther = ranges.find((r) => pos >= r.start && pos < r.end)
+      if (insideOther) {
+        cursor = insideOther.end
+        continue
+      }
+
+      if (text[pos] === '`') {
+        inlineCodeRegex.lastIndex = pos
+        const codeMatch = inlineCodeRegex.exec(text)
+        if (codeMatch && codeMatch.index === pos) {
+          const end = pos + codeMatch[0].length
+          // An inline code span cannot cross a block-code boundary.
+          const crossedBlock = blockRanges.find((r) => pos < r.end && end > r.start)
+          if (crossedBlock) {
+            cursor = crossedBlock.end
+            continue
+          }
+          ranges.push({ start: pos, end })
+          cursor = end
+          continue
+        }
+        // Skip the whole backtick run so we do not re-attempt inside it.
+        let runEnd = pos + 1
+        while (runEnd < text.length && text[runEnd] === '`') runEnd++
+        cursor = runEnd
+      } else {
+        const mathMatch = matchSingleDollarMathAt(text, pos)
+        if (mathMatch) {
+          ranges.push({ start: pos, end: mathMatch.end })
+          cursor = mathMatch.end
+          continue
+        }
+        cursor = pos + 1
+      }
     }
-    const insideOther = ranges.find((r) => pos >= r.start && pos < r.end)
-    if (insideOther) {
-      inlineRegex.lastIndex = insideOther.end
-      continue
-    }
-    ranges.push({ start: pos, end })
   }
 
   return ranges

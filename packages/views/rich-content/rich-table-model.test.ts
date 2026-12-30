@@ -76,6 +76,18 @@ describe("tableMarkdownFromSource", () => {
   it("returns nothing without a source position", () => {
     expect(tableMarkdownFromSource("| a |", "| a |", undefined, 5)).toBe("");
   });
+
+  it("preserves single-dollar inline math formulas in copied table markdown", () => {
+    const mathTable = [
+      "| 指标 | 公式 |",
+      "| --- | --- |",
+      "| **DDR 带宽 $\\text{BW}_{\\text{DDR}}$** | $B^* \\approx \\mathbf{89}$ |",
+    ].join("\n");
+    const doc = `MUL-1\n\n${mathTable}`;
+    const renderedDoc = `[MUL-1](mention://issue/MUL-1)\n\n${mathTable}`;
+    const start = renderedDoc.indexOf("| 指标");
+    expect(tableMarkdownFromSource(doc, renderedDoc, start, renderedDoc.length)).toBe(mathTable);
+  });
 });
 
 describe("tableToCsv", () => {

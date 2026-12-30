@@ -17,6 +17,7 @@ import { Table } from "@tiptap/extension-table";
 import { Markdown } from "@tiptap/markdown";
 import { Marked, type marked } from "marked";
 import type { AnyExtension } from "@tiptap/core";
+import { maskInlineMathForEmStrong } from "@multica/ui/markdown/math";
 import { CodeBlockExtension } from "../extensions/code-block";
 import { PatchedListItem, PatchedOrderedList, PatchedTaskItem, PatchedTaskList } from "../extensions/list-item";
 import { HighlightExtension } from "../extensions/highlight";
@@ -80,7 +81,16 @@ export const MARKDOWN_OPTIONS = { indentation: { style: "space" as const, size: 
 export function createMarkedInstance(): typeof marked {
   // A Marked instance has every member MarkdownManager uses (use, Lexer,
   // defaults, lexer, setOptions); the option is typed as the global's.
-  return new Marked() as unknown as typeof marked;
+  // Mask strict single-dollar inline math before emStrong scans so `*` and `_`
+  // inside TeX (e.g. `**固定开销 $T_{\text{oh}}$ / 拐点 $B^*$**`) never split
+  // surrounding emphasis.
+  const instance = new Marked();
+  instance.use({
+    hooks: {
+      emStrongMask: maskInlineMathForEmStrong,
+    },
+  });
+  return instance as unknown as typeof marked;
 }
 
 /** Schema-only extensions: every node and mark the editor can hold, with

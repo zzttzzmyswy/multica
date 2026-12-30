@@ -3,6 +3,8 @@ import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { Markdown } from "@tiptap/markdown";
 import { BlockMathExtension, InlineMathExtension } from "./math";
+import { createDocumentCodec } from "../schema/codec";
+import { createMarkedInstance } from "../schema";
 
 const FINANCE_TEXT =
   "Revenue increased from $100~$120 in Q1 to $140~$160 in Q2.";
@@ -22,7 +24,10 @@ function makeEditor() {
       StarterKit,
       BlockMathExtension,
       InlineMathExtension,
-      Markdown.configure({ indentation: { style: "space", size: 3 } }),
+      Markdown.configure({
+        indentation: { style: "space", size: 3 },
+        marked: createMarkedInstance(),
+      }),
     ],
   });
 }
@@ -74,6 +79,56 @@ describe("math editor extension", () => {
     expect(findAll(editor.getJSON() as JsonNode, "inlineMath")).toHaveLength(0);
     expect(editor.getText()).toBe(FINANCE_TEXT);
     expect(unescapeMarkdownSyntax(editor.getMarkdown().trim())).toBe(FINANCE_TEXT);
+  });
+
+  it.each([
+    "Revenue ≈ $120/mo gross (~$85 net of fees), 12 active subscriptions",
+    "Budget is $50 and $60",
+    "echo $HOME/$PATH && PATH=$HOME/bin:$PATH",
+    'Use "$HOME" and "${PATH}" with $MULTICA_CLI_PATH',
+  ])("keeps currency and shell text literal on markdown load: %s", (text) => {
+    editor = makeEditor();
+    editor.commands.setContent(text, { contentType: "markdown" });
+    expect(findAll(editor.getJSON() as JsonNode, "inlineMath")).toHaveLength(0);
+  });
+
+  it("parses and round-trips strict single-dollar inline math without corrupting LaTeX", () => {
+    editor = makeEditor();
+    const markdown =
+      "**DDR 带宽 $\\text{BW}_{\\text{DDR}}$** 和 **固定开销 $T_{\\text{oh}}$ / 拐点 $B^*$**";
+
+    editor.commands.setContent(markdown, { contentType: "markdown" });
+
+    const inlines = findAll(editor.getJSON() as JsonNode, "inlineMath");
+    expect(inlines.map((n) => n.attrs?.expression)).toEqual([
+      "\\text{BW}_{\\text{DDR}}",
+      "T_{\\text{oh}}",
+      "B^*",
+    ]);
+    // Every LaTeX expression survives verbatim (no backslash/underscore escaping),
+    // and re-parsing the saved Markdown is idempotent.
+    const saved = editor.getMarkdown().trim();
+    expect(saved).toContain("$\\text{BW}_{\\text{DDR}}$");
+    expect(saved).toContain("$T_{\\text{oh}}$");
+    expect(saved).toContain("$B^*$");
+    editor.commands.setContent(saved, { contentType: "markdown" });
+    expect(editor.getMarkdown().trim()).toBe(saved);
+  });
+
+  it("round-trips inline math and currency safely through the collab document codec", () => {
+    const codec = createDocumentCodec();
+    const markdown = [
+      "带宽$\\text{BW}_{\\text{DDR}}$满足 $B^* \\approx \\mathbf{89}$。",
+      "",
+      "Revenue ≈ $120/mo gross (~$85 net of fees) with $HOME/$PATH.",
+    ].join("\n");
+
+    const ydoc = codec.createYDoc(markdown);
+    const saved = codec.ydocToMarkdown(ydoc);
+    expect(saved).toContain("$\\text{BW}_{\\text{DDR}}$");
+    expect(saved).toContain("$B^* \\approx \\mathbf{89}$");
+    expect(unescapeMarkdownSyntax(saved)).toContain("$120/mo gross (~$85 net of fees)");
+    expect(unescapeMarkdownSyntax(saved)).toContain("$HOME/$PATH");
   });
 
   it("still parses explicit display math blocks", () => {

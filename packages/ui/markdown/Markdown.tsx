@@ -14,6 +14,7 @@ import { CODE_LIGATURE_CLASS } from '@multica/ui/lib/code-style'
 import { CodeBlock, InlineCode } from './CodeBlock'
 import { isAllowedFileCardHref, preprocessFileCards } from './file-cards'
 import { preprocessLinks } from './linkify'
+import { remarkStrictSingleDollarMath } from './math'
 import { preprocessIssueIdentifiers } from './issue-identifiers'
 import { preprocessMentionShortcodes } from './mentions'
 import { markdownSanitizeSchema, markdownUrlTransform } from './sanitize'
@@ -467,6 +468,7 @@ export function Markdown({
       <ReactMarkdown
         remarkPlugins={[
           [remarkMath, { singleDollarTextMath: false }],
+          remarkStrictSingleDollarMath,
           remarkBreaks,
           [remarkGfm, { singleTilde: false }],
         ]}
