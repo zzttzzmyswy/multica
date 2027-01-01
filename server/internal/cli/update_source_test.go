@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // releaseRecorder is a fake GitHub Releases API that records every path it was
@@ -592,4 +593,99 @@ func TestDistributionVersionIsNotAnUnattendedUpdateCandidate(t *testing.T) {
 			t.Fatalf("IsNewerVersion(%q, v0.9.0) = true; a suffixed build must not rank above a bare release", v)
 		}
 	}
+}
+
+func TestResolveReleaseArchiveUsesDistributionAPI(t *testing.T) {
+	const (
+		tag       = "v1.2.3-myswy.1"
+		versioned = "multica-cli-1.2.3-myswy.1-linux-amd64.tar.gz"
+		legacy    = "multica_linux_amd64.tar.gz"
+	)
+
+	t.Run("prefers versioned asset and honors release URLs", func(t *testing.T) {
+		var api *httptest.Server
+		api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/zzttzzmyswy/multica/releases/tags/" + tag:
+				_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: tag, Prerelease: true, Assets: []GitHubReleaseAsset{
+					{Name: legacy, BrowserDownloadURL: api.URL + "/files/legacy"},
+					{Name: versioned, BrowserDownloadURL: api.URL + "/files/versioned"},
+					{Name: ChecksumManifestName, BrowserDownloadURL: api.URL + "/files/sums"},
+				}})
+			case "/files/sums":
+				_, _ = w.Write([]byte("aaa  " + legacy + "\nbbb  " + versioned + "\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer api.Close()
+		t.Setenv(releaseAPIBaseURLEnv, api.URL)
+		t.Setenv(releaseDownloadBaseURLEnv, "")
+
+		got, err := resolveReleaseArchive(tag, "linux", "amd64", time.Minute)
+		if err != nil {
+			t.Fatalf("resolveReleaseArchive() error = %v", err)
+		}
+		want := releaseArchive{name: versioned, url: api.URL + "/files/versioned", sha256: "bbb"}
+		if *got != want {
+			t.Fatalf("resolveReleaseArchive() = %+v, want %+v", *got, want)
+		}
+	})
+
+	t.Run("artifact mirror rewrites both manifest and archive", func(t *testing.T) {
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/repos/zzttzzmyswy/multica/releases/tags/"+tag {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: tag, Prerelease: true, Assets: []GitHubReleaseAsset{
+				{Name: versioned, BrowserDownloadURL: "https://github.invalid/archive"},
+				{Name: ChecksumManifestName, BrowserDownloadURL: "https://github.invalid/sums"},
+			}})
+		}))
+		defer api.Close()
+		mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/mirror/"+tag+"/checksums.txt" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write([]byte("ccc  " + versioned + "\n"))
+		}))
+		defer mirror.Close()
+		t.Setenv(releaseAPIBaseURLEnv, api.URL)
+		t.Setenv(releaseDownloadBaseURLEnv, mirror.URL+"/mirror")
+
+		got, err := resolveReleaseArchive(tag, "linux", "amd64", time.Minute)
+		if err != nil {
+			t.Fatalf("resolveReleaseArchive() error = %v", err)
+		}
+		want := releaseArchive{name: versioned, url: mirror.URL + "/mirror/" + tag + "/" + versioned, sha256: "ccc"}
+		if *got != want {
+			t.Fatalf("resolveReleaseArchive() = %+v, want %+v", *got, want)
+		}
+	})
+
+	t.Run("fails closed when checksum manifest omits platform archive", func(t *testing.T) {
+		var api *httptest.Server
+		api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/repos/zzttzzmyswy/multica/releases/tags/" + tag:
+				_ = json.NewEncoder(w).Encode(GitHubRelease{TagName: tag, Prerelease: true, Assets: []GitHubReleaseAsset{
+					{Name: versioned, BrowserDownloadURL: api.URL + "/files/versioned"},
+					{Name: ChecksumManifestName, BrowserDownloadURL: api.URL + "/files/sums"},
+				}})
+			case "/files/sums":
+				_, _ = w.Write([]byte("aaa  multica_linux_arm64.tar.gz\n"))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer api.Close()
+		t.Setenv(releaseAPIBaseURLEnv, api.URL)
+		t.Setenv(releaseDownloadBaseURLEnv, "")
+
+		if _, err := resolveReleaseArchive(tag, "linux", "amd64", time.Minute); err == nil || !errors.Is(err, errChecksumNotFound) {
+			t.Fatalf("resolveReleaseArchive() error = %v, want wrapped errChecksumNotFound", err)
+		}
+	})
 }

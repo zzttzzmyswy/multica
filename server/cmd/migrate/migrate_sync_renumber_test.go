@@ -32,11 +32,11 @@ const (
 	firstShiftedUpstreamNumber = 657
 	// latestUpstreamNumber is the highest upstream number in the block this
 	// build ships; every block since 657 has the same shift.
-	latestUpstreamNumber = 1054
+	latestUpstreamNumber = 1086
 	// latestUpstreamShift is the offset applied to that block.
 	latestUpstreamShift = 4
 	// latestForkHead is the highest version this build ships.
-	latestForkHead = 1058
+	latestForkHead = 1090
 )
 
 // migrationStems returns every shipped migration stem keyed by numeric prefix,
@@ -447,6 +447,38 @@ func TestLatestUpstreamBlockSuffixesMatchTheFrozenList(t *testing.T) {
 		1056: "drop_agent_task_queue_claim_candidates_index",
 		1057: "inbox_item_settlement_times",
 		1058: "project_member_chat_workspace_idx",
+		1059: "sub_issue_delivery_events",
+		1060: "sub_issue_delivery_events_validate",
+		1061: "issue_status_changed_at",
+		1062: "issue_blocker_skip_unstaged",
+		1063: "comment_source_task_id_idx",
+		1064: "browser_push",
+		1065: "browser_push_user_idx",
+		1066: "browser_push_expires_idx",
+		1067: "webhook_delivery_failed_dedupe_idx",
+		1068: "comment_agent_author_idx",
+		1069: "issue_agent_creator_idx",
+		1070: "agent_task_queue_agent_issue_idx",
+		1071: "entitlement_limit_overage_notified_limits",
+		1072: "account_suspension",
+		1073: "share_link_code_hash",
+		1074: "share_link_code_hash_uidx",
+		1075: "storage_cleanup_preview_unused",
+		1076: "app_action_request_workspace_idx",
+		1077: "member_join_source",
+		1078: "workspace_invitation_revoked_status",
+		1079: "user_acquisition",
+		1080: "user_acquisition_channel_created_at_idx",
+		1081: "two_factor_run_protection",
+		1082: "two_factor_grant_user_idx",
+		1083: "verification_code_send",
+		1084: "channel_binding_token_user_name",
+		1085: "verification_code_send_window_started_at_idx",
+		1086: "agent_instruction_change",
+		1087: "task_usage_hourly_recompute_dirty_agents",
+		1088: "issue_normalized_title_idx",
+		1089: "github_pull_request_local_reporter",
+		1090: "task_usage_hourly_agent_lookup",
 	}
 	numbers := make([]int, 0, len(want))
 	for number := range want {

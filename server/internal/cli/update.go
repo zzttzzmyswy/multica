@@ -302,6 +302,10 @@ func findChecksumManifestAsset(assets []GitHubReleaseAsset) (*GitHubReleaseAsset
 	return nil, fmt.Errorf("checksum manifest %q not present in release", ChecksumManifestName)
 }
 
+// errChecksumNotFound means the whole manifest was read and does not list the
+// asset, as opposed to a manifest that could not be read.
+var errChecksumNotFound = errors.New("not found in manifest")
+
 // parseChecksumManifest reads a GoReleaser-style "<sha256>  <filename>"
 // manifest and returns the lowercase hex SHA-256 for assetName. Returns an
 // error if the asset is absent so a typo (or the wrong manifest from a
@@ -327,7 +331,7 @@ func parseChecksumManifest(manifest []byte, assetName string) (string, error) {
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("read checksum manifest: %w", err)
 	}
-	return "", fmt.Errorf("checksum for %q not found in manifest", assetName)
+	return "", fmt.Errorf("checksum for %q %w", assetName, errChecksumNotFound)
 }
 
 // verifyAssetSHA256 returns nil when the SHA-256 of data matches the lowercase
@@ -381,10 +385,11 @@ func fetchReleaseByTag(tag string) (*GitHubRelease, error) {
 // FetchLatestRelease fetches the newest release of ReleaseRepository that this
 // build can actually install.
 //
-// It does NOT use the `/releases/latest` endpoint. Every distribution release is
-// a prerelease, and GitHub excludes prereleases from that endpoint — it would
-// return 404 no matter how many builds were published, which is exactly the
-// failure an operator would hit running `multica update` with no arguments.
+// It does NOT use the `/releases/latest` endpoint or redirect. Every
+// distribution release is a prerelease, and GitHub excludes prereleases from
+// `latest` — it would return 404 no matter how many builds were published,
+// which is exactly the failure an operator would hit running `multica update`
+// with no arguments.
 //
 // So the list endpoint is used and the newest distribution tag that carries an
 // archive for this platform is selected. Upstream releases that happen to share
@@ -531,6 +536,47 @@ func hasVersionedReleaseAssetFor(assets []GitHubReleaseAsset, targetVersion, goo
 	return false
 }
 
+// releaseArchive is a CLI archive together with the SHA-256 the release's
+// checksum manifest lists for it.
+type releaseArchive struct {
+	name   string
+	url    string
+	sha256 string
+}
+
+// resolveReleaseArchive picks the archive of release tag for a platform from
+// ReleaseRepository. The manifest is read before the archive so a release that
+// is half-published (archives uploaded but checksums.txt not yet) fails before
+// we eat the archive's bandwidth.
+func resolveReleaseArchive(tag, goos, goarch string, timeout time.Duration) (*releaseArchive, error) {
+	release, err := fetchReleaseByTag(tag)
+	if err != nil {
+		return nil, fmt.Errorf("fetch release metadata: %w", err)
+	}
+	asset, err := findReleaseAsset(release.Assets, tag, goos, goarch)
+	if err != nil {
+		return nil, err
+	}
+	manifestAsset, err := findChecksumManifestAsset(release.Assets)
+	if err != nil {
+		return nil, err
+	}
+
+	manifest, err := fetchURLBytes(releaseAssetDownloadURL(manifestAsset.Name, tag, manifestAsset.BrowserDownloadURL), timeout)
+	if err != nil {
+		return nil, fmt.Errorf("download checksum manifest: %w", err)
+	}
+	sum, err := parseChecksumManifest(manifest, asset.Name)
+	if err != nil {
+		return nil, fmt.Errorf("parse checksum manifest: %w", err)
+	}
+	return &releaseArchive{
+		name:   asset.Name,
+		url:    releaseAssetDownloadURL(asset.Name, tag, asset.BrowserDownloadURL),
+		sha256: sum,
+	}, nil
+}
+
 // knownBrewPrefixes lists the install roots Homebrew uses on each platform.
 // Order is irrelevant — the prefixes do not nest.
 var knownBrewPrefixes = []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}
@@ -627,6 +673,24 @@ func fetchURLBytes(url string, timeout time.Duration) ([]byte, error) {
 	return io.ReadAll(resp.Body)
 }
 
+const updatePermissionDocsURL = "https://multica.ai/docs/troubleshooting#cli-update-fails-with-permission-denied"
+
+// checkUpdateDirWritable reports, before anything is downloaded, that this user
+// cannot replace the binary: the swap creates a file next to it, which a system
+// directory such as /usr/local/bin only allows an administrator to do.
+func checkUpdateDirWritable(dir string) error {
+	probe, err := os.CreateTemp(dir, "multica-update-*")
+	if errors.Is(err, os.ErrPermission) {
+		return fmt.Errorf("create temp file: %w; the CLI cannot update itself because your user cannot write to %s. To fix this, see %s", err, dir, updatePermissionDocsURL)
+	}
+	if err != nil {
+		return fmt.Errorf("create temp file: %w", err)
+	}
+	probe.Close()
+	os.Remove(probe.Name())
+	return nil
+}
+
 // UpdateViaDownload downloads the latest release binary from GitHub and replaces
 // the current executable in-place. Returns the combined output message and any error.
 func UpdateViaDownload(targetVersion string) (string, error) {
@@ -644,35 +708,16 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	if err != nil {
 		return "", fmt.Errorf("resolve symlink: %w", err)
 	}
+	dir := filepath.Dir(exePath)
+	if err := checkUpdateDirWritable(dir); err != nil {
+		return "", err
+	}
 
 	tag := normalizeReleaseTag(targetVersion)
-	release, err := fetchReleaseByTag(tag)
-	if err != nil {
-		return "", fmt.Errorf("fetch release metadata: %w", err)
-	}
-	asset, err := findReleaseAsset(release.Assets, tag, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return "", err
-	}
-	manifestAsset, err := findChecksumManifestAsset(release.Assets)
-	if err != nil {
-		return "", err
-	}
-	downloadURL := releaseAssetDownloadURL(asset.Name, tag, asset.BrowserDownloadURL)
-	assetName := asset.Name
-
-	// Pull the checksum manifest first so a release that is half-published
-	// (archives uploaded but checksums.txt not yet) fails before we eat the
-	// archive's bandwidth.
 	timeout := updateDownloadTimeoutOrDefault(downloadTimeout)
-	manifestURL := releaseAssetDownloadURL(manifestAsset.Name, tag, manifestAsset.BrowserDownloadURL)
-	manifestData, err := fetchURLBytes(manifestURL, timeout)
+	archive, err := resolveReleaseArchive(tag, runtime.GOOS, runtime.GOARCH, timeout)
 	if err != nil {
-		return "", fmt.Errorf("download checksum manifest: %w", err)
-	}
-	expectedSum, err := parseChecksumManifest(manifestData, assetName)
-	if err != nil {
-		return "", fmt.Errorf("parse checksum manifest: %w", err)
+		return "", err
 	}
 
 	// Buffer the archive into memory so we can verify the full SHA-256
@@ -681,12 +726,12 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	// requirement), so this is not a new memory cost on Windows. For tar.gz
 	// it adds a single in-RAM copy, which is preferable to running the
 	// untrusted bytes through gzip+tar extraction before the SHA-256 check.
-	archiveData, err := fetchURLBytes(downloadURL, timeout)
+	archiveData, err := fetchURLBytes(archive.url, timeout)
 	if err != nil {
 		return "", fmt.Errorf("download failed: %w", err)
 	}
 
-	if err := verifyAssetSHA256(archiveData, expectedSum, assetName); err != nil {
+	if err := verifyAssetSHA256(archiveData, archive.sha256, archive.name); err != nil {
 		// Do NOT extract or replace; the next poll tick will retry. A
 		// corrupted asset is rare enough that retrying through the same
 		// CDN is the right default; persistent failures will surface in
@@ -710,7 +755,6 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 	}
 
 	// Atomic replace: write to temp file, then rename over the original.
-	dir := filepath.Dir(exePath)
 	tmpFile, err := os.CreateTemp(dir, "multica-update-*")
 	if err != nil {
 		return "", fmt.Errorf("create temp file: %w", err)
@@ -742,7 +786,7 @@ func UpdateViaDownloadWithTimeout(targetVersion string, downloadTimeout time.Dur
 		return "", fmt.Errorf("replace binary: %w", err)
 	}
 
-	return fmt.Sprintf("Downloaded %s and replaced %s", assetName, exePath), nil
+	return fmt.Sprintf("Downloaded %s and replaced %s", archive.name, exePath), nil
 }
 
 // extractBinaryFromTarGz reads a .tar.gz stream and returns the contents of the

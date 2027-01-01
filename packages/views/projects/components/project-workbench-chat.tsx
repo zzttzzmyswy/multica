@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { useIsPresent } from "motion/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Minimize2, MoreHorizontal, Sparkles } from "@multica/ui/icons";
+import { Minimize2, MoreHorizontal } from "@multica/ui/icons";
 import { SidebarToggleIcon } from "@multica/ui/components/ui/sidebar";
 import { IconButton } from "@multica/ui/components/common/icon-button";
 import {
@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@multica/ui/components/ui/dropdown-menu";
+import { createPopoverHandle } from "@multica/ui/components/ui/popover";
 import { Spinner } from "@multica/ui/components/ui/spinner";
 import { useWorkspaceId } from "@multica/core/hooks";
 import { agentListOptions } from "@multica/core/workspace/queries";
@@ -26,6 +27,7 @@ import { CHAT_COLUMN, CHAT_GUTTER } from "../../chat/components/chat-column";
 import { ChatConversationBody } from "../../chat/components/chat-conversation-body";
 import { useChatContextItems } from "../../chat/components/use-chat-context-items";
 import { useChatConversation } from "../../chat/components/use-chat-conversation";
+import { CheckinCardContext, type CheckinCard } from "../../chat/components/chat-wakeups";
 import { useSuppressChatFab } from "../../chat/floating-chat-visibility";
 import { ActorAvatar } from "../../common/actor-avatar";
 import { ActionShortcutKeycaps } from "../../common/shortcut-keycaps";
@@ -46,6 +48,7 @@ interface ProjectWorkbenchChatProps {
   projectIssueStatusKey?: string;
   swappingLead?: boolean;
   menu?: ReactNode;
+  compact?: boolean;
   actionsHost?: HTMLElement | null;
   visible?: boolean;
   rightPanelOpen?: boolean;
@@ -101,11 +104,7 @@ function ProjectConversationHeader({
           />
         ) : (
           <div className="flex size-9 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
-            {project.icon ? (
-              <ProjectIcon project={project} size="md" />
-            ) : (
-              <Sparkles className="size-4 text-muted-foreground" />
-            )}
+            <ProjectIcon project={project} size="md" />
           </div>
         )}
       </div>
@@ -158,6 +157,7 @@ export function ProjectWorkbenchChat({
   projectIssueStatusKey,
   swappingLead = false,
   menu,
+  compact = false,
   actionsHost,
   visible = true,
   rightPanelOpen = true,
@@ -168,8 +168,6 @@ export function ProjectWorkbenchChat({
   const qc = useQueryClient();
   const { t } = useT("projects");
   const { t: chat } = useT("chat");
-
-  const headerRef = useRef<HTMLDivElement>(null);
 
   const draftKey = `project-workbench:${project.id}`;
   const present = useIsPresent();
@@ -247,6 +245,7 @@ export function ProjectWorkbenchChat({
     }
   }, [hasActiveWakeup, projectIssueStatusKey, qc, sessionId]);
 
+  const [checkinCard] = useState<CheckinCard>(createPopoverHandle);
   const contextItems = useChatContextItems(wsId, visible && present);
   const runProjectCheckin = useRunProjectCheckin(project.id, sessionId);
   const compactProjectChat = useCompactProjectChat(project.id, sessionId);
@@ -292,22 +291,24 @@ export function ProjectWorkbenchChat({
     : undefined;
 
   const actions = (
-    <div ref={headerRef} className="flex flex-1 items-center justify-end gap-1 @max-[410px]/project-header:gap-0">
+    <div className={cn("flex flex-1 items-center justify-end", compact && "gap-1")}>
       {!choosing && (
-        <ProjectWakeupControl
-          key={sessionId}
-          anchor={headerRef}
-          project={project}
-          wakeups={conversation.wakeups}
-        />
-      )}
-
-      {!choosing && (
-        <ProjectWorkbenchLeadPicker
-          project={project}
-          onSelect={onSwapLeadAgent}
-          disabled={swappingLead || isArchived}
-        />
+        // Both labels share a fixed minimum of two icon buttons. Neither
+        // label can change the space reserved for the project or switcher.
+        <div className={compact ? "contents" : "@container/tools flex min-w-12 flex-1 items-center"}>
+          <ProjectWakeupControl
+            key={sessionId}
+            card={checkinCard}
+            project={project}
+            wakeups={conversation.wakeups}
+          />
+          <ProjectWorkbenchLeadPicker
+            project={project}
+            compact={compact}
+            onSelect={onSwapLeadAgent}
+            disabled={swappingLead || isArchived}
+          />
+        </div>
       )}
       {(menu || canCompact) && (
         <DropdownMenu>
@@ -378,68 +379,70 @@ export function ProjectWorkbenchChat({
       {actionsHost ? createPortal(actions, actionsHost) : actionsHost === undefined ? actions : null}
 
       {/* Shared Conversation Stage (scoped strictly to the left Space pane) */}
-      <ChatConversationBody
-        conversation={conversation}
-        hideWakeupCards
-        freshContextMode="project"
-        onRetryProjectCheckin={handleRetryCheckin}
-        beforeQueueSlot={
-          <ProjectRunningAgentsPill
-            projectId={project.id}
-            visible={visible && present}
-          />
-        }
-        listHeader={
-          <ProjectConversationHeader
-            project={project}
-            leadAgentId={leadAgent?.id ?? null}
-            leadAgentName={leadAgent?.name ?? null}
-            mode="active"
-          />
-        }
-        kickoffStatusLabels={kickoffStatusLabels}
-        statusBannerSlotKey="project-chat-status-banner"
-        inputContextItems={contextItems}
-        inputNoAgentPlaceholder={t(($) => $.workbench.lead_chooser_placeholder)}
-        emptyState={
-          <div
-            data-testid="project-workbench-empty-state"
-            className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", CHAT_GUTTER)}
-          >
-            <div className={cn(CHAT_COLUMN, "pt-4 pb-8")}>
-              <ProjectConversationHeader
-                project={project}
-                leadAgentId={choosing ? null : (leadAgent?.id ?? null)}
-                leadAgentName={choosing ? null : (leadAgent?.name ?? null)}
-                mode={
-                  choosing
-                    ? "choosing"
-                    : isLeadOffline && conversation.canSend
-                      ? "offline"
-                      : "static"
-                }
-              />
-              {choosing ? (
-                <ProjectLeadChooser project={project} onSelect={onSwapLeadAgent} disabled={swappingLead} />
-              ) : conversation.canSend && (
-                <div className="flex flex-col items-start gap-2">
-                  {starters.map((starter, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      data-testid={`project-chat-starter-${idx}`}
-                      onClick={() => conversation.sendConversationStarter(starter)}
-                      className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
-                    >
-                      {starter}
-                    </button>
-                  ))}
-                </div>
-              )}
+      <CheckinCardContext value={checkinCard}>
+        <ChatConversationBody
+          conversation={conversation}
+          hideWakeupCards
+          freshContextMode="project"
+          onRetryProjectCheckin={handleRetryCheckin}
+          beforeQueueSlot={
+            <ProjectRunningAgentsPill
+              projectId={project.id}
+              visible={visible && present}
+            />
+          }
+          listHeader={
+            <ProjectConversationHeader
+              project={project}
+              leadAgentId={leadAgent?.id ?? null}
+              leadAgentName={leadAgent?.name ?? null}
+              mode="active"
+            />
+          }
+          kickoffStatusLabels={kickoffStatusLabels}
+          statusBannerSlotKey="project-chat-status-banner"
+          inputContextItems={contextItems}
+          inputNoAgentPlaceholder={t(($) => $.workbench.lead_chooser_placeholder)}
+          emptyState={
+            <div
+              data-testid="project-workbench-empty-state"
+              className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto", CHAT_GUTTER)}
+            >
+              <div className={cn(CHAT_COLUMN, "pt-4 pb-8")}>
+                <ProjectConversationHeader
+                  project={project}
+                  leadAgentId={choosing ? null : (leadAgent?.id ?? null)}
+                  leadAgentName={choosing ? null : (leadAgent?.name ?? null)}
+                  mode={
+                    choosing
+                      ? "choosing"
+                      : isLeadOffline && conversation.canSend
+                        ? "offline"
+                        : "static"
+                  }
+                />
+                {choosing ? (
+                  <ProjectLeadChooser project={project} onSelect={onSwapLeadAgent} disabled={swappingLead} />
+                ) : conversation.canSend && (
+                  <div className="flex flex-col items-start gap-2">
+                    {starters.map((starter, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        data-testid={`project-chat-starter-${idx}`}
+                        onClick={() => conversation.sendConversationStarter(starter)}
+                        className="rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-caption text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground cursor-pointer"
+                      >
+                        {starter}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        }
-      />
+          }
+        />
+      </CheckinCardContext>
     </section>
   );
 }

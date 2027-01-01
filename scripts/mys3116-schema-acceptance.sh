@@ -216,9 +216,11 @@ fi
 
 if [ "$expected_head" -ge 1058 ]; then
   step "1058 sync: 4-digit head, zero public foreign keys, new objects, and retired indexes"
-  expect_eq "numeric-ordered ledger head is 1058_project_member_chat_workspace_idx" \
-    "1058_project_member_chat_workspace_idx" \
-    "$(q "SELECT version FROM schema_migrations ORDER BY split_part(version, '_', 1)::int DESC, version DESC LIMIT 1")"
+  if [ "$expected_head" -eq 1058 ]; then
+    expect_eq "numeric-ordered ledger head is 1058_project_member_chat_workspace_idx" \
+      "1058_project_member_chat_workspace_idx" \
+      "$(q "SELECT version FROM schema_migrations ORDER BY split_part(version, '_', 1)::int DESC, version DESC LIMIT 1")"
+  fi
   expect_eq "no ledger entries in reserved gaps 867-871 or 878-888" "0" \
     "$(q "SELECT count(*) FROM schema_migrations
       WHERE split_part(version,'_',1)::int BETWEEN 867 AND 871
@@ -258,6 +260,46 @@ if [ "$expected_head" -ge 1058 ]; then
                  agent_task_wakeup_terminal_idx; do
     expect_eq "retired index $retired is gone" "" \
       "$(q "SELECT to_regclass('$retired')::text" | sed 's/^$//')"
+  done
+fi
+
+if [ "$expected_head" -ge 1090 ]; then
+  step "1090 sync: 32 continuous migrations (1059-1090), zero public foreign keys, new objects, and 13 concurrent indexes"
+  if [ "$expected_head" -eq 1090 ]; then
+    expect_eq "numeric-ordered ledger head is 1090_task_usage_hourly_agent_lookup" \
+      "1090_task_usage_hourly_agent_lookup" \
+      "$(q "SELECT version FROM schema_migrations ORDER BY split_part(version, '_', 1)::int DESC, version DESC LIMIT 1")"
+  fi
+  expect_eq "the sampling of 1059-1090 versions is all recorded" "0" \
+    "$(q "SELECT count(*) FROM unnest(ARRAY[
+               '1059_sub_issue_delivery_events',
+               '1071_entitlement_limit_overage_notified_limits',
+               '1073_share_link_code_hash',
+               '1075_storage_cleanup_preview_unused',
+               '1081_two_factor_run_protection',
+               '1086_agent_instruction_change',
+               '1090_task_usage_hourly_agent_lookup']) v
+            WHERE NOT EXISTS (SELECT 1 FROM schema_migrations m WHERE m.version = v)")"
+  expect_eq "public schema still has zero foreign keys at 1090" "0" \
+    "$(q "SELECT count(*) FROM pg_constraint
+      WHERE contype = 'f' AND connamespace = 'public'::regnamespace")"
+  for table in browser_push user_acquisition two_factor_policy two_factor_policy_change \
+               two_factor_grant verification_code_send agent_instruction_change; do
+    expect_eq "table $table exists" "$table" "$(q "SELECT to_regclass('$table')::text")"
+  done
+  for spec in issue.status_changed_at:timestamptz workspace_share_link.code_hash:text \
+              workspace_share_link.code_sealed:bytea; do
+    column=${spec%:*}
+    expect_eq "$column column type" "${spec##*:}" "$(q "SELECT udt_name FROM information_schema.columns
+      WHERE table_schema=current_schema() AND table_name='${column%.*}' AND column_name='${column#*.}'")"
+  done
+  for index in idx_comment_source_task_id idx_browser_push_user idx_browser_push_expires \
+               idx_webhook_delivery_failed_dedupe idx_comment_workspace_agent_author \
+               idx_issue_workspace_agent_creator idx_agent_task_queue_agent_issue \
+               workspace_share_link_code_hash_uidx idx_app_action_request_workspace \
+               idx_user_acquisition_channel_created_at idx_two_factor_grant_user \
+               idx_verification_code_send_window_started_at idx_issue_workspace_normalized_title; do
+    check_index "$index"
   done
 fi
 

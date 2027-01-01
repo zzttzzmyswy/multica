@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/multica-ai/multica/server/internal/entitlement"
 	"github.com/multica-ai/multica/server/internal/service"
 	"github.com/multica-ai/multica/server/internal/storage"
 	"github.com/multica-ai/multica/server/internal/testutil"
@@ -1382,5 +1383,126 @@ func TestDirectUploadUnusualExtensionUsesKeyExtAndSignsDownload(t *testing.T) {
 				t.Fatalf("expected non-empty DownloadURL in %+v", meta)
 			}
 		})
+	}
+}
+
+// TestDirectUploadEnforcedStorageLimitNotifiesOwnerOnce verifies that presigned
+// direct uploads align with upstream #14073: when enforced storage quota refuses
+// completion, owners/admins receive the storage_quota_exceeded inbox notice once
+// per limit/period without publishing the attachment or leaking a transaction.
+func TestDirectUploadEnforcedStorageLimitNotifiesOwnerOnce(t *testing.T) {
+	store := installDirectUploadStorage(t)
+	workspaceID, _ := storageLimitWorkspace(t, 900)
+	useStorageLimit(t, workspaceID, entitlement.ActionEnforce, 1000)
+
+	for attempt := range 2 {
+		beforeKeys := len(store.presignedKeys)
+		p := presignUpload(t, presignUploadRequest{
+			Filename:    fmt.Sprintf("over-%d.bin", attempt),
+			ContentType: "application/octet-stream",
+			SizeBytes:   200,
+		}, testUserID, workspaceID)
+		store.putStagingObject(store.presignedKeys[beforeKeys], bytes.Repeat([]byte("a"), 200), "application/octet-stream")
+
+		w := completeUpload(t, p.AttachmentID, testUserID, workspaceID)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("attempt %d: complete status = %d, want 403: %s", attempt, w.Code, w.Body.String())
+		}
+		var body storageLimitBody
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatalf("attempt %d: decode refusal: %v", attempt, err)
+		}
+		if body.Code != storageLimitReachedCode || body.UsedBytes != 900 || body.LimitBytes != 1000 {
+			t.Fatalf("attempt %d: body = %+v, want %s used=900 limit=1000", attempt, body, storageLimitReachedCode)
+		}
+	}
+	if got := attachmentCount(t, workspaceID); got != 1 {
+		t.Fatalf("attachment count = %d, want 1 (refused uploads must not publish)", got)
+	}
+	if got := storageNotices(t, workspaceID); got != 1 {
+		t.Fatalf("storageNotices = %d, want 1 (notified once per limit)", got)
+	}
+	if got := storageOverageOf(t, workspaceID); got.enforced != 2 {
+		t.Fatalf("overage enforced count = %d, want 2", got.enforced)
+	}
+}
+
+// TestDirectUploadProjectChatScopingAndArchivedRefusal verifies that presigned
+// direct uploads align with upstream #14067: uploads targeting an active project
+// main chat return a revocable API proxy markdown URL instead of a direct bucket
+// URL, and uploads targeting an archived project chat or archived project are
+// refused at presign time.
+func TestDirectUploadProjectChatScopingAndArchivedRefusal(t *testing.T) {
+	store := installDirectUploadStorage(t)
+	projectID := dbfx.Project(t, "Direct upload project chat")
+	runtimeID := dbfx.Runtime(t, "Direct upload runtime")
+	agentID := dbfx.Agent(t, "Direct upload lead", runtimeID)
+	sessionID := dbfx.ChatSession(t, agentID, testutil.Cols{
+		"creator_id":            testUserID,
+		"project_id":            projectID,
+		"is_project_main":       true,
+		"status":                "active",
+		"title":                 "Project Lead Chat",
+		"explicitly_created_at": testutil.Raw("now()"),
+	})
+
+	// Active project main chat: completes and returns an API proxy markdown URL.
+	beforeKeys := len(store.presignedKeys)
+	payload := []byte("project chat draft bytes")
+	p := presignUpload(t, presignUploadRequest{
+		Filename:      "brief.txt",
+		ContentType:   "text/plain",
+		SizeBytes:     int64(len(payload)),
+		ChatSessionID: sessionID,
+	}, testUserID, testWorkspaceID)
+	store.putStagingObject(store.presignedKeys[beforeKeys], payload, "text/plain")
+	w := completeUpload(t, p.AttachmentID, testUserID, testWorkspaceID)
+	if w.Code != http.StatusOK {
+		t.Fatalf("active project chat complete = %d, want 200: %s", w.Code, w.Body.String())
+	}
+	var resp AttachmentResponse
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode complete response: %v", err)
+	}
+	wantSuffix := "/api/attachments/" + p.AttachmentID + "/download"
+	if !strings.HasSuffix(resp.MarkdownURL, wantSuffix) {
+		t.Fatalf("project chat markdown_url = %q, want suffix %q (must not expose direct storage URL)", resp.MarkdownURL, wantSuffix)
+	}
+
+	// Archived project rejects presign with 409 project_archived.
+	dbfx.Exec(t, `UPDATE project SET archived_at = now() WHERE id = $1`, projectID)
+	archivedProjBody, _ := json.Marshal(presignUploadRequest{
+		Filename:      "after-archive.txt",
+		ContentType:   "text/plain",
+		SizeBytes:     10,
+		ChatSessionID: sessionID,
+	})
+	archivedProjReq := httptest.NewRequest(http.MethodPost, "/api/attachments/presign-upload", bytes.NewReader(archivedProjBody))
+	archivedProjReq.Header.Set("Content-Type", "application/json")
+	archivedProjReq.Header.Set("X-User-ID", testUserID)
+	archivedProjReq.Header.Set("X-Workspace-ID", testWorkspaceID)
+	archivedProjRec := httptest.NewRecorder()
+	testHandler.PresignAttachmentUpload(archivedProjRec, archivedProjReq)
+	if archivedProjRec.Code != http.StatusConflict {
+		t.Fatalf("archived project presign = %d, want 409: %s", archivedProjRec.Code, archivedProjRec.Body.String())
+	}
+
+	// Unarchive project, archive chat session: rejects presign with 400.
+	dbfx.Exec(t, `UPDATE project SET archived_at = NULL WHERE id = $1`, projectID)
+	dbfx.Exec(t, `UPDATE chat_session SET status = 'archived' WHERE id = $1`, sessionID)
+	archivedChatBody, _ := json.Marshal(presignUploadRequest{
+		Filename:      "after-chat-archive.txt",
+		ContentType:   "text/plain",
+		SizeBytes:     10,
+		ChatSessionID: sessionID,
+	})
+	archivedChatReq := httptest.NewRequest(http.MethodPost, "/api/attachments/presign-upload", bytes.NewReader(archivedChatBody))
+	archivedChatReq.Header.Set("Content-Type", "application/json")
+	archivedChatReq.Header.Set("X-User-ID", testUserID)
+	archivedChatReq.Header.Set("X-Workspace-ID", testWorkspaceID)
+	archivedChatRec := httptest.NewRecorder()
+	testHandler.PresignAttachmentUpload(archivedChatRec, archivedChatReq)
+	if archivedChatRec.Code != http.StatusBadRequest {
+		t.Fatalf("archived project chat presign = %d, want 400: %s", archivedChatRec.Code, archivedChatRec.Body.String())
 	}
 }
