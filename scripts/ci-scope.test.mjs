@@ -41,7 +41,7 @@ for (const [name, files, selected] of [
   ["runtime protocol families", ["server/pkg/agent/agent.go"], ["backend", "runtime", "docs", "e2e"]],
   ["steering support", ["server/pkg/agent/version.go"], ["backend", "runtime", "docs", "e2e"]],
   ["daemon dependency", ["server/internal/skill/service.go"], ["backend", "runtime", "e2e"]],
-  ["process-group control", ["server/internal/daemon/processtree/controller_unix.go"], ["backend", "runtime", "processtree", "e2e"]],
+  ["process-group control", ["server/internal/daemon/processtree/controller_unix.go"], ["backend", "runtime", "e2e"]],
   ["process-group caller", ["server/internal/daemon/gc.go"], ["backend", "runtime", "e2e"]],
   ["native test compilation dependency", ["server/pkg/db/generated/issues.sql.go"], ["backend", "sqlc", "runtime", "e2e"]],
   ["Go dependencies", ["server/go.mod", "server/go.sum"], ["backend", "runtime", "e2e"]],
@@ -109,10 +109,10 @@ test("scheduled and manual runs select every scope without a path-filter result"
   }
 });
 
-test("merge_group selects every product scope while keeping full stress runs daily-only", () => {
+test("merge_group selects every product scope while keeping full runs schedule/manual-only", () => {
   const { full, quality_only, ...scopes } = decideScopes("merge_group", {});
   assert.ok(Object.values(scopes).every((value) => value === "true"));
-  assert.equal(full, "false", "daily macOS stress suite and Turbo cache bypass stay on schedule/workflow_dispatch");
+  assert.equal(full, "false", "Turbo cache bypass and full runs stay on schedule/workflow_dispatch");
   assert.equal(quality_only, "false", "the frontend build owns quality checks");
 });
 
@@ -286,6 +286,15 @@ test("full runs force Turbo execution instead of replaying cached frontend tasks
   for (const job of ["frontend-build", "frontend-test", "frontend-views-test"]) {
     assert.match(jobs[job], /^      TURBO_FORCE: \$\{\{ needs\.changes\.outputs\.full \}\}$/m, job);
   }
+});
+
+test("CI workflow runs without macOS runners while preserving darwin cross-vet", () => {
+  assert.doesNotMatch(workflow, /\bmacos-/i);
+  assert.ok(jobs["backend-darwin-vet"], "backend-darwin-vet must remain in CI");
+  assert.match(jobs["backend-darwin-vet"], /^    runs-on: ubuntu-latest$/m);
+  assert.equal(productionMapping("backend")["backend-darwin-vet"], "backend");
+  assert.equal(jobs["macos-runtime"], undefined);
+  assert.equal(jobs["macos-processtree"], undefined);
 });
 
 test("quality checks have exactly one runner", () => {
