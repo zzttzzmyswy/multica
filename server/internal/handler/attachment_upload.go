@@ -403,7 +403,7 @@ func (h *Handler) CompleteAttachmentUpload(w http.ResponseWriter, r *http.Reques
 	if changed {
 		h.publishAttachmentUploadEvents(r, published.created, uuidToString(session.WorkspaceID), uploaderType, uploaderID)
 	}
-	writeJSON(w, http.StatusOK, h.attachmentToResponse(published.row, attachmentURLModeFromRequest(r)))
+	writeJSON(w, http.StatusOK, h.attachmentToResponseForContext(r.Context(), published.row, attachmentURLModeFromRequest(r)))
 }
 
 // publishAttachmentUpload runs the completing transaction, publishing the staged
@@ -683,7 +683,7 @@ func (h *Handler) writeCompletedAttachmentUpload(w http.ResponseWriter, r *http.
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, h.attachmentToResponse(attachment.row, attachmentURLModeFromRequest(r)))
+	writeJSON(w, http.StatusOK, h.attachmentToResponseForContext(r.Context(), attachment.row, attachmentURLModeFromRequest(r)))
 }
 
 // publishedAttachmentUpload is what a completion produced: the raw insert row
@@ -935,6 +935,40 @@ func (h accessQueries) revalidateAttachmentUploadTarget(w http.ResponseWriter, r
 				"you no longer have access to this chat session's agent")
 			return db.Member{}, false
 		}
+		if chatSession.IsProjectMain {
+			if chatSession.ProjectID.Valid {
+				if !h.requireProjectVisible(w, r, workspaceID, chatSession.ProjectID, http.StatusConflict,
+					"the chat session this upload targeted is no longer available") {
+					return db.Member{}, false
+				}
+			}
+			if publishing {
+				if chatSession.Status != "active" {
+					writeErrorCode(w, http.StatusConflict, codeUploadTargetInvalid,
+						"the chat session this upload targeted is archived")
+					return db.Member{}, false
+				}
+				if chatSession.ProjectID.Valid {
+					proj, projErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+						ID:          chatSession.ProjectID,
+						WorkspaceID: chatSession.WorkspaceID,
+					})
+					if projErr != nil {
+						if isNotFound(projErr) {
+							writeErrorCode(w, http.StatusConflict, codeUploadTargetInvalid,
+								"the chat session this upload targeted is no longer available")
+						} else {
+							writeError(w, http.StatusInternalServerError, "failed to load project")
+						}
+						return db.Member{}, false
+					}
+					if proj.ArchivedAt.Valid {
+						writeProjectArchived(w)
+						return db.Member{}, false
+					}
+				}
+			}
+		}
 	}
 	if session.TaskID.Valid {
 		// The task binding is a task-token scope, not a stored fact: re-prove
@@ -1040,6 +1074,30 @@ func (h *Handler) resolveAttachmentUploadTarget(w http.ResponseWriter, r *http.R
 		session, ok := h.gatePublicChatSessionForUser(w, r, userID, workspaceID, v)
 		if !ok {
 			return uploadTarget{}, false
+		}
+		if session.IsProjectMain {
+			if session.Status != "active" {
+				writeError(w, http.StatusBadRequest, "chat session is archived")
+				return uploadTarget{}, false
+			}
+			if session.ProjectID.Valid {
+				proj, projErr := h.Queries.GetProjectInWorkspace(r.Context(), db.GetProjectInWorkspaceParams{
+					ID:          session.ProjectID,
+					WorkspaceID: session.WorkspaceID,
+				})
+				if projErr != nil {
+					if isNotFound(projErr) {
+						writeError(w, http.StatusNotFound, "chat session not found")
+					} else {
+						writeError(w, http.StatusInternalServerError, "failed to load project")
+					}
+					return uploadTarget{}, false
+				}
+				if proj.ArchivedAt.Valid {
+					writeProjectArchived(w)
+					return uploadTarget{}, false
+				}
+			}
 		}
 		target.chatSessionID = session.ID
 	}

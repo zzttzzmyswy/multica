@@ -234,7 +234,7 @@ rehearse() {
     base_count=$(ledger_count "$db")
     say "  base built by the previous release: $base_count rows, head $(ledger_max "$db")"
     seed_business_rows "$db"
-    if [ "$label" = from861 ] || [ "$label" = from836 ] || [ "$label" = from782 ] || [ "$label" = from759 ]; then
+    if [ "$label" = from1058 ] || [ "$label" = from861 ] || [ "$label" = from836 ] || [ "$label" = from782 ] || [ "$label" = from759 ]; then
       [[ "$(ledger_max "$db")" == "${label#from}_"* ]] || fail "expected the $label release ledger"
       pg_dump -Fc -f "$OUT_DIR/$label.dump" "$(dsn_for "$db")"
       db="sync_restored_${label}_$RUN_ID"
@@ -283,7 +283,7 @@ rehearse() {
   invalid=$(psql "$(dsn_for "$db")" -v ON_ERROR_STOP=1 -tAqc 'SELECT count(*) FROM pg_index WHERE NOT indisready OR NOT indisvalid')
   [ "$invalid" = 0 ] || fail "$label: $invalid unusable indexes"
   say "  all indexes ready and valid"
-  if [ "$label" = from861 ] || [ "$label" = from836 ] || [ "$label" = from_empty ]; then
+  if [ "$label" = from1058 ] || [ "$label" = from861 ] || [ "$label" = from836 ] || [ "$label" = from_empty ]; then
     ADMIN_DSN="$(dsn_for "$db")" OUT_DIR="$OUT_DIR/$label" HEAD_VERSION="$HEAD_VERSION" \
       bash "$REPO_ROOT/scripts/mys3116-schema-acceptance.sh" >>"$LOG" 2>&1 || fail "$label: schema acceptance failed"
   fi
@@ -310,7 +310,14 @@ else
     if [ ! -d "$PREV_WT" ]; then
       git -C "$REPO_ROOT" worktree add --detach "$PREV_WT" v0.13.0-myswy.1 >>"$LOG" 2>&1
     fi
-    if [ "$BASE_TAG" = v0.17.0-myswy.1 ]; then
+    if [ "$BASE_TAG" = v0.17.4-myswy.2 ] || [ "$BASE_TAG" = v0.17.4-myswy.1 ]; then
+      rehearse from1058 "$BASE_WT"
+      WT_861="$OUT_DIR/base-v0.17.0-myswy.1"
+      if [ ! -d "$WT_861" ]; then
+        git -C "$REPO_ROOT" worktree add --detach "$WT_861" v0.17.0-myswy.1 >>"$LOG" 2>&1
+      fi
+      rehearse from861 "$WT_861"
+    elif [ "$BASE_TAG" = v0.17.0-myswy.1 ]; then
       rehearse from861 "$BASE_WT"
       WT_836="$OUT_DIR/base-v0.16.1-myswy.1"
       if [ ! -d "$WT_836" ]; then

@@ -59,9 +59,9 @@ const originalDesktopAPI = window.desktopAPI;
 const originalScrollIntoView = Element.prototype.scrollIntoView;
 // Every row and route here waits on the real fixture server, which shares its
 // event loop with the whole shell. In CI, turbo runs other packages' suites
-// beside this one, and the first search has queued behind the shell's startup
-// requests for over five seconds.
-const NETWORK_WAIT = { timeout: 15_000 };
+// beside this one, and the first search can queue behind the shell's startup
+// requests for over 15 seconds on contended runners.
+const NETWORK_WAIT = { timeout: 30_000 };
 const TEST_TIMEOUT = 60_000;
 
 function payloadFor(path: string, workspace: string): unknown {

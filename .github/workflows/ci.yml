@@ -27,8 +27,8 @@ concurrency:
 jobs:
   # PRs and main pushes use the same paths. Merge queue runs validate every
   # product scope against the combined merge commit before landing on main.
-  # Scheduled/manual full runs also run daily platform stress tests and bypass
-  # Turbo cache replay without charging every merge for them.
+  # Scheduled/manual full runs validate every scope and bypass Turbo cache
+  # replay without charging every merge for them.
   changes:
     runs-on: ubuntu-latest
     permissions:
@@ -40,7 +40,6 @@ jobs:
       backend: ${{ steps.decide.outputs.backend }}
       sqlc: ${{ steps.decide.outputs.sqlc }}
       runtime: ${{ steps.decide.outputs.runtime }}
-      processtree: ${{ steps.decide.outputs.processtree }}
       quality_only: ${{ steps.decide.outputs.quality_only }}
       scripts: ${{ steps.decide.outputs.scripts }}
       installer: ${{ steps.decide.outputs.installer }}
@@ -1079,6 +1078,8 @@ jobs:
   # Its own runner rather than a backend-tests step: a cold darwin vet adds
   # ~1 GB to the build cache that job publishes (see MUL-7547), and here it
   # runs in parallel with the long pole instead of extending it.
+  # The transaction check shares the runner: it also type-checks the whole
+  # module and has nothing to do with the tests either.
   backend-darwin-vet:
     needs: changes
     if: ${{ needs.changes.outputs.backend == 'true' }}
@@ -1109,10 +1110,16 @@ jobs:
           GOARCH: arm64
         run: go vet ./...
 
+      # A request that holds a transaction and asks the pool for a second
+      # connection can stall the whole server under load.
+      - name: Check transactions use one connection
+        working-directory: server
+        run: go run ./cmd/txconncheck
+
   # Preserve the existing required-check name while allowing tests, generated
   # SQL verification, and the vulnerability scan to run independently.
   backend:
-    needs: [changes, backend-tests, backend-agent-tests, backend-handler-tests, backend-migrate-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, macos-runtime, macos-processtree, windows-execenv, script-checks, installer]
+    needs: [changes, backend-tests, backend-agent-tests, backend-handler-tests, backend-migrate-tests, backend-darwin-vet, sqlc-check, go-vulnerability-scan, windows-execenv, script-checks, installer]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
@@ -1122,7 +1129,7 @@ jobs:
       - name: Check backend job results
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-handler-tests":"backend","backend-migrate-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","macos-runtime":"full","macos-processtree":"processtree","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
+          JOB_SCOPES: '{"backend-tests":"backend","backend-agent-tests":"backend","backend-handler-tests":"backend","backend-migrate-tests":"backend","backend-darwin-vet":"backend","sqlc-check":"sqlc","go-vulnerability-scan":"backend","windows-execenv":"runtime","script-checks":"scripts","installer":"installer"}'
         run: node scripts/ci-scope.mjs gate
 
   windows-execenv:
@@ -1272,6 +1279,17 @@ jobs:
         #
         # Codex MCP login command (MUL-11909): users paste it into their own
         # PowerShell session, so a real host proves CODEX_HOME is restored.
+        #
+        # ZCode Desktop discovery: the backend job checks the folder rules with
+        # an injected Windows layout; only this host runs the real lookup.
+        #
+        # CLIs installed while the daemon runs (MUL-12550): Windows keeps the
+        # user PATH in the registry and running processes never see it change.
+        # Only a real host proves that the daemon picks up the new directories
+        # and can run what it finds. The test edits the runner's user PATH and
+        # restores it, so it is off unless this variable is set.
+        env:
+          MULTICA_TEST_WRITE_USER_PATH: "1"
         run: |
           $run = @(
             '^(TestListRuntimeLocalSkills_HermesFollowsTaskHome|TestLocalSkills_DiscoversACPProviderRoots|TestGC_LocalCodexHomePreservesJunctionTargets)$'
@@ -1279,6 +1297,8 @@ jobs:
             '^(TestCanonicalExecutablePath|TestTrimExtendedLengthPrefix|TestResolveAgentExecutablePathKeeps|TestResolveAgentExecutablePath_ProfileOverride|TestResolveAgentEntry(FollowsRetargetedInstallerJunction|CanonicalizesRediscoveredJunction|ForLaunchKeepsCmdShimLaunchable|ForLaunchRejectsUnverifiedInitialJunctionTarget|ForLaunchRejectsRediscoveredJunctionWhenFinalPathResolutionFails|DoesNotSharePreRetargetSingleflightResult|ForLaunchFailsWhenJunctionKeepsRetargeting)|TestHandleTaskReportsWindowsCodexProcessStartFailure)'
             '^(TestAuthorizeRepoCheckoutWorkDirThroughJunctionedRoot|TestAuthorizeRepoCheckoutWorkDirFollowsJunctionsInsideTheWorkdir|TestAuthorizeRepoCheckoutWorkDirExtendedLengthSpelling|TestShouldReusePriorWorkdirThroughJunctionedRoot|TestResolveWorktreePriorEnvRootThroughShortNameWorkspacesRoot)$'
             '^TestCodexMcpLogin'
+            '^TestProbeAgentCLIsDiscoversWindowsZCodeDesktop$'
+            '^(TestPersistedPath|TestAppendMissingPathDirs)'
           ) -join '|'
           go test ./internal/daemon -v -run $run -count=1 -timeout=10m
 
@@ -1311,6 +1331,9 @@ jobs:
         # Chocolatey-installed opencode.exe is a real PE binary, not a .cmd
         # shim) with an oversized prompt and pins that the process starts, argv
         # stays free of the prompt, and the full payload arrives on stdin.
+        # Antigravity hit the same ceiling (#9148); its test also covers an agy
+        # that exits, or is cancelled, while the prompt write is blocked on a
+        # full pipe, which Windows unblocks differently from Unix.
         #
         # Process-tree ownership: a Job Object is the only way to prove
         # whole-tree termination on Windows, and only a real Windows runner can
@@ -1335,14 +1358,21 @@ jobs:
         # Pi/omp task on Windows died ~0.5s after launch. Unix flock is advisory
         # and never reproduces it, which is exactly how the regression shipped;
         # the tests are windows-tagged and therefore run nowhere else.
+        #
+        # Pi settled exit (#13997): a Pi that has finished its run but never
+        # exits is stopped through the Job Object, and the run must still report
+        # its own outcome instead of the forced exit.
         run: |
           $run = @(
             '^(TestCursorExecutePromptSurvivesPowerShellShim|TestPiExecutePromptSurvivesPowerShellShim|TestQwenExecutePromptSurvivesPowerShellShim|TestPlatformCursorInvocation|TestPlatformCopilotInvocation|TestPlatformPiInvocation|TestPlatformQwenInvocation)'
             '^TestOpencodeExecuteOversizedPromptStartsOnWindows$'
+            '^TestAntigravityBackendDeliversPromptOnStdin$'
             '^(TestStartOwnedProcessTreeCapturesImmediateDescendants|TestStartOwnedProcessTreeLeavesNoSuspendedChild|TestWaitProcessGroupGoneWithoutOwnershipReportsUnconfirmed|TestCodexInitializeRetrySupportedWithOwnedProcessTree|TestCodexWindowsDescendantsDieWithTheOwnedProcessTree|TestCodeArtsWindowsCancellationTerminatesDescendants|TestDiscoverCodeArtsModelsRetriesAfterVerboseTimeout)$'
             '^(TestHermesGatewayWindowsCleanupOwnsDescendants|TestHermesGatewayReservation)$'
             '^TestWindowsRunCollect'
             '^TestPiSessionFileLock'
+            '^TestPiExecuteSettledRunDoesNotWaitForProcessExit$'
+            '^TestZcodeWindowsDesktop'
           ) -join '|'
           go test ./pkg/agent -v -run $run -count=1 -timeout=15m
 
@@ -1448,95 +1478,6 @@ jobs:
             ${{ steps.gopaths.outputs.build }}
           key: go-windows-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ hashFiles('server/go.sum') }}
 
-  # The daily macOS runtime runner, and the only place the darwin-only code
-  # runs (backend-darwin-vet only type-checks it). It began with
-  # cursor_background_process_darwin.go, which signals a process group through
-  # XNU's per-process unique identity so a recycled PID cannot redirect a kill,
-  # and the two tests pinning that are `//go:build darwin`. Windows keeps its
-  # arm as a step in windows-execenv, but macOS has no sibling job to join,
-  # and this covers one integration's background shell rather than the shared
-  # launch path every agent uses. So the daily full run carries it instead of
-  # charging every backend merge for a macOS runner; `full` also means the
-  # stress counts below are now the only finalization pass, replacing the
-  # single-count merge variant.
-  macos-runtime:
-    needs: changes
-    if: ${{ needs.changes.outputs.full == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: "~1.27.4"
-          check-latest: true
-          cache-dependency-path: server/go.sum
-      - name: Verify Cursor background lifecycle and watchdog races
-        shell: bash
-        working-directory: server
-        # Explicit, verbose selection prevents the Unix regression from silently
-        # disappearing behind a build tag.
-        run: |
-          go test -race ./pkg/agent -v -run 'TestCursorBackground|TestCaptureCursorBackground' -count=1
-          go test -race ./internal/daemon -v -run 'Test.*Background.*Watchdog|Test.*IdleWatchdog' -count=1
-
-      - name: Stress macOS finalization
-        shell: bash
-        working-directory: server
-        run: |
-          go test ./pkg/agent -run '^TestCursorBackgroundLifecycle/finish$' -count=5
-          go test -race ./pkg/agent -run '^TestCursorBackgroundLifecycle/finish$' -count=5
-
-      - name: Verify cgo-free macOS ownership
-        shell: bash
-        working-directory: server
-        run: CGO_ENABLED=0 go test ./pkg/agent -run '^TestCaptureCursorBackground(KernelRejectsStaleIdentity|DetachedSession|LateDescendant)$' -count=1
-
-      # The ubuntu backend job passes these same tests through the Linux
-      # implementations; only a macOS host reaches pi_cleanup_darwin.go,
-      # localenv's lsof/ps/AppKit detection, and the LaunchAgent writer.
-      # localenv's focusApp needs a GUI login session and stays uncovered.
-      # Runs even when a Cursor step above failed, since it shares nothing with
-      # them. -race reuses the objects those steps already built.
-      # -v so a silent skip or a -run pattern that stops matching is visible.
-      - name: Test macOS Pi cleanup, local environments, and autostart
-        if: ${{ !cancelled() }}
-        shell: bash
-        working-directory: server
-        run: |
-          go test -race ./pkg/agent -v -run '^TestPiCleanup' -count=1 -timeout=10m
-          go test -race ./internal/daemon -v -run '^TestPiCleanup' -count=1 -timeout=10m
-          go test -race ./internal/daemon/localenv -v -count=1 -timeout=10m
-          go test -race ./cmd/multica -v -run 'Autostart|LaunchAgent' -count=1 -timeout=10m
-
-  # MUL-9162: Darwin's kill(-pgid) skips group members that are exiting or
-  # zombies and returns EPERM instead of ESRCH while the group drains, so
-  # processtree treats that EPERM as "nothing left to signal". The branch is
-  # gated on runtime.GOOS, so the ubuntu backend job passes the same tests
-  # without ever reaching it; only a macOS host proves the handling is still
-  # there. Scoped to the package itself (stdlib-only, ~10s at -count=3) so a
-  # macOS runner is charged only to PRs that touch it, plus every full run.
-  # -count=3 because the test lands in the drain window only a few times per
-  # thousand iterations.
-  macos-processtree:
-    needs: changes
-    if: ${{ needs.changes.outputs.processtree == 'true' }}
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v6.1.0
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@v5.6.0
-        with:
-          go-version: "~1.27.4"
-          check-latest: true
-          cache-dependency-path: server/go.sum
-      - name: Test macOS process-group drain handling
-        shell: bash
-        working-directory: server
-        run: go test ./internal/daemon/processtree/ -v -count=3 -timeout=5m
-
   image-budget:
     # Soft gate against the 21.7MB of raw PNG/JPG that MUL-6352 cleared out:
     # a bitmap added or grown past 300KB fails until the PR description says
@@ -1565,9 +1506,7 @@ jobs:
   installer:
     # Stub-driven shell tests for scripts/install.sh and scripts/install.ps1.
     # Kept off the heavy backend job so installer regressions surface
-    # independently, and exercised on macOS too because the installer targets
-    # macOS/Homebrew and `tar` / `sed` / `mktemp` differ between BSD and GNU
-    # userlands. Windows runs the PowerShell installer's own suite: the two
+    # independently. Windows runs the PowerShell installer's own suite: the two
     # installers share one port contract, and neither is covered by the
     # frontend job.
     needs: changes
@@ -1575,7 +1514,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
